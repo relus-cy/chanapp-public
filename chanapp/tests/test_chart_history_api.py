@@ -86,8 +86,8 @@ class TestChartHistoryApi(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"detail": "不再提供 5 分周期，请改用 15 分及以上"})
 
-    def test_week_and_m60_history_supported(self):
-        for freq, dt in (("week", "2026-03-06"), ("m60", "2026-03-02 10:30")):
+    def test_week_m60_and_m120_history_supported(self):
+        for freq, dt in (("week", "2026-03-06"), ("m60", "2026-03-02 10:30"), ("m120", "2026-03-02 11:30")):
             with mock.patch.object(main.engine_data, "get_bars_history", return_value=page(freq, dt), create=True):
                 response = self.client.get(f"/api/chart?code=sh600519&freq={freq}&before=2026-06-01&token=t1")
             self.assertEqual(response.status_code, 200, freq)

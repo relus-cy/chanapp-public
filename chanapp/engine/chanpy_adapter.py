@@ -10,7 +10,8 @@ from .chanpy_vendor.Common.CTime import CTime
 from .chanpy_vendor.KLine.KLine_List import CKLine_List
 from .chanpy_vendor.KLine.KLine_Unit import CKLine_Unit
 
-FREQUENCIES = {'week': KL_TYPE.K_WEEK, 'day': KL_TYPE.K_DAY, 'm60': KL_TYPE.K_60M,
+# 内置枚举没有 120 分：m120 借用 K_60M，只用来标记「日内级别」（vendor 里只比较是否早于日线）
+FREQUENCIES = {'week': KL_TYPE.K_WEEK, 'day': KL_TYPE.K_DAY, 'm120': KL_TYPE.K_60M, 'm60': KL_TYPE.K_60M,
                'm30': KL_TYPE.K_30M, 'm15': KL_TYPE.K_15M, 'm5': KL_TYPE.K_5M}
 
 

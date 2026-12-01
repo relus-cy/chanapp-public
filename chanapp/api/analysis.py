@@ -247,7 +247,7 @@ def reject_retired_freq(freq: str) -> None:
 
 @router.get("/api/analysis")
 def api_analysis(code: str = Query(..., min_length=2),
-                 freq: str = Query("day", pattern="^(day|m30|m60|m15|m5)$"),
+                 freq: str = Query("day", pattern="^(day|m30|m60|m120|m15|m5)$"),
                  rule_profile: Annotated[Literal["strict", "relaxed"], Query()] = "strict",
                  signal_scope: Annotated[Literal["standard", "expanded"], Query()] = "expanded",
                  adjust: Annotated[Literal["qfq", "raw"], Query()] = "qfq",

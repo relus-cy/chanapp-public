@@ -1,9 +1,10 @@
 """行情数据门面：只调用 engine/kline 的一致视图与采集器（取数 schema 重建，计划 B 门面契约）。
 
-- get_bars(code, freq="day", *, adjust="qfq")：freq ∈ {week, day, m60, m30, m15, m5}，adjust ∈ {qfq, raw}，
+- get_bars(code, freq="day", *, adjust="qfq")：freq ∈ {week, day, m120, m60, m30, m15, m5}，adjust ∈ {qfq, raw}，
   指数恒按 raw。视图为空（事实库没有该标的、港股供应商缓存未建）时经采集器同步取够默认窗口，仍为空抛
   DataUnavailable（API 转 502）；「该市场暂不提供」的周期（细于该市场分钟事实粒度：A 股 m15 事实下的 m5、港股 m30
   事实下的 m15/m5）不取数，原样返回空 bars 与 unsupported 提示。
+  m120 由分钟事实读时合成，补窗口与手动重拉按 config.WINDOW_MINUTE_FREQ（m60）折算，不扩大取数窗口。
   视图不足默认窗口且没有更早数据时补一次窗口，同一 (code, freq) 在 WINDOW_RETRY_S 内至多一次。
   有事实（视图非空）但落后于目标日（过了定稿时点的今天未定稿，或昨天之前缺日）或还不可服务时经采集器限时追赶：
   同步等待不超过 config.CATCHUP_WAIT_S（含本次已花的时间），超时返回现有视图、后台继续提交；采集器禁用或数据已是
@@ -43,7 +44,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from chanapp.engine import data_identity, instance_paths, session
-from chanapp.engine.kline import calendar, collector, config, demo, facts, views
+from chanapp.engine.kline import calendar, collector, config, demo, facts, sessions, views
 from chanapp.engine.kline.instance import is_demo
 
 CACHE_DIR = instance_paths.resolve().cache_dir     # CHANAPP_CACHE_DIR，缺省仓库 .cache；实例目录在生命周期内改写
@@ -182,12 +183,19 @@ def _to_fetch(code: str, views_by_freq: dict) -> tuple:
     return missing, short
 
 
+def _window_freq(freq: str) -> str:
+    """补窗口用的周期：比分析窗口最宽的分钟周期（config.WINDOW_MINUTE_FREQ）更宽的分钟周期（m120）不扩大取数窗口，
+    按窗口周期补；它的 bar 由已取到的分钟事实读时合成，首屏有多少根取决于事实覆盖。"""
+    wide = sessions.FREQ_MINUTES.get(config.WINDOW_MINUTE_FREQ)
+    return config.WINDOW_MINUTE_FREQ if sessions.FREQ_MINUTES.get(freq, 0) > wide else freq
+
+
 def _ensure(code: str, freqs, *, required: bool, step: str = "first") -> None:
     """required 时失败上抛（API 转 502；等锁超过期限转 RefetchBusy，API 回 503）；否则只记日志（短视图补窗口、
     主图请求里辅助周期的首取）。step 是 fetch_trace 里的步骤名：first（首取）或 window（短窗口补取）。"""
     for freq in freqs:
         try:
-            got = _collector().ensure_window(code, freq, wait=config.REQUEST_LOCK_WAIT_S)
+            got = _collector().ensure_window(code, _window_freq(freq), wait=config.REQUEST_LOCK_WAIT_S)
         except collector.FlightBusy as exc:        # 同一代码有长任务持锁：不等它，读现有快照
             _note(f"{step}({freq})", "busy")
             if required:
@@ -364,7 +372,7 @@ def refetch_window(code: str, freq: str = "day") -> dict:
     在途或在途追赶超时未结束时 busy，不取数）。"""
     if not collector.is_enabled():
         return {"status": "disabled"}
-    return _collector().refetch_window(code, freq)
+    return _collector().refetch_window(code, _window_freq(freq))
 
 
 def quote(code: str) -> dict | None:

@@ -134,7 +134,7 @@ class AvailablePeriodsApiTests(unittest.TestCase):
     def test_catalog_is_complete_after_deselecting_everything(self):
         state = self.select([])
         self.assertEqual(state['catalog'], [
-            {'freq': 'day', 'label': '日线'}, {'freq': 'week', 'label': '周线'},
+            {'freq': 'day', 'label': '日线'}, {'freq': 'week', 'label': '周线'}, {'freq': 'm120', 'label': '120分'},
             {'freq': 'm60', 'label': '60分'}, {'freq': 'm30', 'label': '30分'}, {'freq': 'm15', 'label': '15分'}])
         self.assertEqual(self.client.get('/api/periods').json()['catalog'], state['catalog'])
 
@@ -157,6 +157,36 @@ class AvailablePeriodsApiTests(unittest.TestCase):
         older = page.json()['kline']
         self.assertTrue(older)
         self.assertLess(older[-1]['time'], first)
+
+    def test_m120_chart_and_history_from_a_share_facts_outside_analysis(self):
+        # 120 分：A 股由 m15 事实读时合成，每个交易日两根（11:30、15:00）；分页可左拉；
+        # 只勾 120 分也算分钟周期在用；共振与 AI 不含 120 分，勾了 60 分才多出 m60
+        self.select(['day', 'm120'])
+        self.assertTrue(period_preferences.current().minute_enabled('sh600036'))
+        chart = self.chart('m120')
+        last_day = [b['time'] for b in chart['kline'] if b['time'].startswith('2026-09-25')]
+        self.assertEqual(last_day, ['2026-09-25 11:30', '2026-09-25 15:00'])
+        self.assertEqual([x['freq'] for x in chart['resonance']], ['day'])
+        self.assertEqual(chart['meta']['analysis_freqs'], ['day'])
+        # 事实全落在首屏窗口内：从中间一根往左翻页，只回更早的整桶，且不含锚点
+        anchor = chart['kline'][len(chart['kline']) // 2]['time']
+        page = self.client.get('/api/chart', params={'code': 'sh600036', 'freq': 'm120', 'adjust': 'raw',
+                                                     'before': anchor, 'token': chart['meta']['token']})
+        self.assertEqual(page.status_code, 200, page.text)
+        older = page.json()['kline']
+        self.assertEqual([b['time'] for b in older], [b['time'] for b in chart['kline'] if b['time'] < anchor])
+        self.assertTrue(older)
+        self.assertTrue(all(b['time'][11:] in ('11:30', '15:00') for b in older))
+        self.select(['day', 'm120', 'm60'])
+        self.assertEqual(self.chart('m120')['meta']['analysis_freqs'], ['day', 'm60'])
+
+    def test_m120_available_in_both_markets_and_unchecked_hk_is_rejected(self):
+        state = self.client.get('/api/periods').json()
+        self.assertIn('m120', state['markets']['cn']['available'])
+        self.assertIn('m120', state['markets']['hk']['available'])
+        self.select(['day'])
+        r = self.client.get('/api/chart', params={'code': 'hk00700', 'freq': 'm120'})
+        self.assertEqual((r.status_code, r.json()['detail']), (400, '该周期未勾选或当前市场无法合成'))
 
     def test_m15_rejected_for_hk_whose_facts_are_m30(self):
         state = self.client.get('/api/periods').json()

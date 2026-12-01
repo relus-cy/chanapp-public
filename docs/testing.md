@@ -17,8 +17,8 @@
 | 打开 demo、默认图表、历史截止、短样本与缺少资料说明 | `browser_demo_offline.js` | 真实 demo |
 | 搜索空结果、键盘选择、取消、候选加入、页头加入、移除、最近查看 | `e2e/watchlist.e2e.ts` | 真实 demo |
 | 自选星标排序与撤销、标签保存／取消／清空、重载持久化 | `e2e/watchlist.e2e.ts` | 真实 demo |
-| 两支样本的五个周期、前复权／不复权、指数复权边界 | `browser_demo_offline.js`、`e2e/chart-controls.e2e.ts` | 真实 demo |
-| 展示周期取消／保存／清空、冲突、旧分钟链接、A 股 15 分出图 | `e2e/periods.e2e.ts` | 真实 demo |
+| 两支样本的六个周期、前复权／不复权、指数复权边界 | `browser_demo_offline.js`、`e2e/chart-controls.e2e.ts` | 真实 demo |
+| 展示周期取消／保存／清空、冲突、旧分钟链接、A 股 15 分与 120 分出图 | `e2e/periods.e2e.ts` | 真实 demo |
 | 首次选择、来源能力变化、跨页面同步、采集与重启 | `browser_period_selection_e2e.js` | 外部 fixture |
 | 成笔标准、提示范围、结构层显隐、日夜主题与偏好持久化 | `e2e/chart-controls.e2e.ts` | 真实 demo |
 | 默认六条均线的开关状态、四种副图指标及样本数值、周期切换 | `e2e/chart-controls.e2e.ts` | 真实 demo；数学边界另见 `test_indicators.js` |

@@ -46,7 +46,7 @@ async page => {
   await page.goto(origin + '/?code=sz300308&freq=day');
   await page.locator('#f10Sec').waitFor({state:'visible'});
   check(await page.locator('#periodDialog').isHidden(), 'fresh demo must not open period dialog');
-  check(await page.locator('#freqTabs button').count() === 5, 'fresh demo must preset all five periods (A share has 15 min)');
+  check(await page.locator('#freqTabs button').count() === 6, 'fresh demo must preset all six periods (A share has 15 min and 120 min)');
   await page.waitForFunction(() => document.getElementById('status').textContent.includes('历史'));
   await page.waitForFunction(() => document.body.innerText.includes('历史样本仅 243 根'));
   check((await page.locator('body').innerText()).includes('243'), 'short day history must disclose 243 bars');
@@ -54,9 +54,16 @@ async page => {
   // The quote table arrives embedded in the chart response; wait for the card before reading.
   await page.locator('#quoteSec').filter({hasText: '历史'}).waitFor({timeout: 5000}).catch(() => {});
   check((await page.locator('#quoteSec').innerText()).includes('历史'), 'quote must be marked historical');
-  for (const freq of ['week', 'm30', 'm15', 'm60', 'day']) {
+  for (const freq of ['week', 'm30', 'm15', 'm120', 'm60', 'day']) {
     await waitChart(() => page.locator('#freqTabs [data-freq="' + freq + '"]').click(), 'freq=' + freq + '&');
   }
+  // 120 min is derived from the sample m15 facts: two bars per A-share session day (11:30, 15:00), no resonance entry.
+  const m120 = await page.evaluate(async () => (await fetch('/api/chart?code=sz300308&freq=m120&adjust=qfq')).json());
+  const m120Day = m120.kline.at(-1).time.slice(0, 10);
+  check(JSON.stringify(m120.kline.filter(b => b.time.startsWith(m120Day)).map(b => b.time.slice(11))) === '["11:30","15:00"]',
+    'm120 sample day must be 11:30 and 15:00 bars: ' + m120.kline.slice(-3).map(b => b.time));
+  check(!m120.resonance.some(r => r.freq === 'm120'), 'm120 must stay out of the resonance summary');
+  check(await page.locator('#freqTabs [data-freq="m120"]').count() === 1, 'period tabs must offer 120 min');
   // The top progress line belongs to the finished request: hidden again, busy state cleared.
   const progressIdle = await page.waitForFunction(() => {
     const bar = document.getElementById('loadBar');
@@ -351,7 +358,7 @@ async page => {
   await page.locator('#trackBtn').waitFor({state:'visible'});
   await page.locator('#trackBtn').click();
   await page.locator('#wlItems .item[data-code="sh000001"]').waitFor();
-  for (const freq of ['m30', 'm60', 'week', 'day']) {
+  for (const freq of ['m30', 'm120', 'm60', 'week', 'day']) {
     await waitChart(() => page.locator('#freqTabs [data-freq="' + freq + '"]').click(), 'freq=' + freq + '&');
   }
   await page.locator('#wlItems .item[data-code="sh000001"]').hover();
@@ -361,7 +368,7 @@ async page => {
   await page.locator('#wlItems .item[data-code="sh000001"]').waitFor();
   await page.locator('#wlTabWatch').click();
   for (const code of ['sz300308', 'sh000001']) {
-    for (const freq of ['day', 'week', 'm30', 'm60']) {
+    for (const freq of ['day', 'week', 'm30', 'm120', 'm60']) {
       check(charts.some(c => c.url.includes(code) && c.url.includes('freq=' + freq + '&') && c.status === 200 && c.bars > 0), code + ' ' + freq + ' must render');
     }
   }

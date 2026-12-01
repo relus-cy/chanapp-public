@@ -5,12 +5,13 @@
 const assert = require('node:assert/strict');
 const { loadEnv } = require('./support/app.js');
 
-const all = ['day', 'week', 'm60', 'm30', 'm15'];
+const all = ['day', 'week', 'm120', 'm60', 'm30', 'm15'];
 const prefs = () => ({
-  catalog: [{freq: 'day', label: '日线'}, {freq: 'week', label: '周线'}, {freq: 'm60', label: '60分'},
+  catalog: [{freq: 'day', label: '日线'}, {freq: 'week', label: '周线'}, {freq: 'm120', label: '120分'},
+    {freq: 'm60', label: '60分'},
     {freq: 'm30', label: '30分'}, {freq: 'm15', label: '15分'}],
   selected: all.slice(), notice: null,
-  markets: {cn: {available: all.slice()}, hk: {available: ['day', 'week', 'm60', 'm30']}},
+  markets: {cn: {available: all.slice()}, hk: {available: ['day', 'week', 'm120', 'm60', 'm30']}},
 });
 
 {
@@ -27,6 +28,16 @@ const prefs = () => ({
   env.state.freq = 'bogus';
   env.load();
   assert.match(env._harness.pending[2].url, /[?&]freq=day(&|$)/, '无法识别的周期回到日线');
+}
+
+for (const code of ['sh600036', 'hk00700']) {
+  // 120 分（2026-12 新增）两个市场都能合成：链接与残留状态里的 m120 原样请求，不被归到 30 分或日线
+  const env = loadEnv({ periodPrefs: prefs() });
+  env.state.code = code;
+  env.state.freq = 'm120';
+  env.load();
+  assert.match(env._harness.pending[0].url, /[?&]freq=m120(&|$)/, code + ' 120 分照常请求');
+  assert.equal(env.state.freq, 'm120');
 }
 
 {

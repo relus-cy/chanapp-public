@@ -18,8 +18,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from chanapp.engine.kline import bindings, calendar, config, facts, hk_vendor_qfq, instance, periods, qfq, sessions
 from chanapp.engine.kline.rows import FetchItem, kind_of, market_of, to_shares
 
-PERIODS = ("day", "week", "m60", "m30", "m15", "m5")
-MINUTE_PERIODS = ("m60", "m30", "m15", "m5")
+PERIODS = ("day", "week", "m120", "m60", "m30", "m15", "m5")
+MINUTE_PERIODS = ("m120", "m60", "m30", "m15", "m5")
 ADJUSTS = ("qfq", "raw")
 _LABEL = {"qfq": "前复权", "raw": "不复权", "vendor": "前复权（供应商口径）"}
 _NOTICE_TEXT = {

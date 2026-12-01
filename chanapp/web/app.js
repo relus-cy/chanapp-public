@@ -3068,7 +3068,7 @@
   // 15 分 2026-10-29 恢复，是否可用由周期偏好的市场能力决定（港股不可用时 load 回退到已勾选的可用周期）。
   // 启动时读 URL 就要调用（函数声明会提升，外部 var 表那时还没赋值），所以不依赖外部变量。
   function normalizeFreq(freq) {
-    if (freq === 'day' || freq === 'week' || freq === 'm60' || freq === 'm30' || freq === 'm15') return freq;
+    if (freq === 'day' || freq === 'week' || freq === 'm120' || freq === 'm60' || freq === 'm30' || freq === 'm15') return freq;
     return freq === 'm5' ? 'm30' : 'day';
   }
 

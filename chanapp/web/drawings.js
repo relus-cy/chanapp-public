@@ -18,7 +18,7 @@
   'use strict';
 
   var SESSIONS = { cn: [['09:30', '11:30'], ['13:00', '15:00']], hk: [['09:30', '12:00'], ['13:00', '16:00']] };
-  var FREQ_MIN = { m5: 5, m15: 15, m30: 30, m60: 60 };
+  var FREQ_MIN = { m5: 5, m15: 15, m30: 30, m60: 60, m120: 120 };
   var DAY = 1440;   // 键以分钟计：交易日序号 × 1440 + 当日分钟
 
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -223,7 +223,7 @@
   }
 
   // 读服务端记录：按 v 迁移到当前格式（目前只有 v1）；缺字段、未知版本返回 null，由调用方跳过并告警
-  var FREQS = { week: 1, day: 1, m60: 1, m30: 1, m15: 1, m5: 1 };
+  var FREQS = { week: 1, day: 1, m120: 1, m60: 1, m30: 1, m15: 1, m5: 1 };
   var ALERT_KIND = 'horizontal-line', ALERT_DIRECTIONS = { below: 1, above: 1 };
   function readBody(body) {
     if (!body || typeof body !== 'object' || body.v !== 1) return null;
