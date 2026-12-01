@@ -1,7 +1,13 @@
-"""pytdx raw 冷备：A 股指数日线、个股与指数分钟（m15，回退用 m5），一律不复权。spec §5.1 F1/F2/F3、§5.2、§8。
+"""pytdx raw：A 股指数日线与个股、指数分钟的冷备，场内基金（ETF/LOF）日线与分钟的主源；一律不复权。
+spec §5.1 F1/F2/F3、§5.2、§8。
 
-- 指数日线走 get_index_bars，volume_unit="lot"；个股日线不在本冷备范围（个股日线冷备是 BaoStock）。
-- 分钟个股走 get_security_bars、指数走 get_index_bars，volume_unit="share"；m15 未经真实源实测（冷备激活门槛之一）。
+- 指数日线走 get_index_bars，volume_unit="lot"；个股日线不在本模块范围（个股日线冷备是 BaoStock）。
+- 场内基金日线走 get_security_bars（量为手，2026-12-01 实测 成交额 ≈ 量×100×收盘），参考前收 pc 由前一日收盘
+  加 get_xdxr_info 的除权除息记录推出：类别 1（除权除息）按交易所参考价公式
+  (前收 − 每份现金 + 配股价×每份配股) ÷ (1 + 每份送转 + 每份配股)，类别 11（扩缩股）为 前收 ÷ 扩缩比例；
+  通达信记录按每 10 份给现金、送转与配股，扩缩比例按每 1 份给；其余类别只是份额变动、不影响价格。
+  结果按 0.001 四舍五入（基金价位）。除权记录取不到时整批失败，不交出 pc 可能有误的行。
+- 分钟个股、基金走 get_security_bars，指数走 get_index_bars，volume_unit="share"。
 - 标签（D11a）：pytdx 分钟是末端标签，但部分主站把上午末根（11:30 收）标成 13:00（2026-09-14 盘中实测），
   另一些主站标 11:30（2026-09-26 录制）。本模块把 13:00 归一为 11:30；同日两者并存视为串包，抛 ProviderError。
 - 盘前占位：服务端对未开盘时段预发 O=H=L=C=前收、vol 为 denormal（~5.9e-39）的行，按 vol < 1 丢弃。
@@ -24,13 +30,14 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from chanapp.engine.kline.providers.raw import ProviderConnectionError, ProviderError, ProviderUnsupported
 from chanapp.engine.kline.rows import RawDayRow, RawMinuteRow, kind_of, new_batch_id
 
 log = logging.getLogger(__name__)
 
-CONTRACT_VERSION = "pytdx-raw-1"
+CONTRACT_VERSION = "pytdx-raw-2"         # 2：场内基金日线（参考前收由除权除息记录推出）
 CATEGORY = {"m5": 0, "m15": 1, "m30": 2, "m60": 3, "day": 9}   # 5/6 是周/月线（2026-08-26 实测）
 PAGE = 800                  # pytdx 单次请求上限
 LIVE_COUNT = 60             # 当日 m5 最多 48 根（m15 16 根），多取一点跨过占位
@@ -254,6 +261,27 @@ class _HostPool:
             raise ProviderError(message)            # 各站都连上了、只是没有数据：标的级
         raise ProviderConnectionError(message)
 
+    def xdxr(self, market, num) -> list[dict]:
+        """除权除息记录：空表合法（没有分红、拆分的基金）；异常或 None 记站失败、切站重试，最多 3 站。"""
+        last_err = None
+        with self._lock:
+            for _ in range(FAILOVER_ATTEMPTS):
+                try:
+                    self._ensure_conn()
+                    rows = self._api.get_xdxr_info(market, num)
+                    if rows is None:
+                        raise ProviderConnectionError("返回 None")
+                    self._host_state(self._host).record_success()
+                    self._requests += 1
+                    return [dict(r) for r in rows]
+                except Exception as e:  # noqa: BLE001
+                    last_err = _describe(e)
+                    log.warning("pytdx %s 除权记录 @%s 失败: %s，切站重试", num, self._host, last_err)
+                    if self._host is not None:
+                        self._host_state(self._host).record_failure()
+                    self._disconnect()
+        raise ProviderConnectionError(f"pytdx {num} 除权记录多站重试失败: {last_err}")
+
     def _bars(self, key, offset, count):
         kind, category, market, num = key
         fn = self._api.get_index_bars if kind == "index" else self._api.get_security_bars
@@ -291,6 +319,49 @@ def default_query(kind, category, market, num, offset, count) -> list[dict]:
     return _pool.query(kind, category, market, num, offset, count)
 
 
+def default_xdxr(market, num) -> list[dict]:
+    global _pool
+    with _pool_lock:
+        if _pool is None:
+            _pool = _HostPool()
+    return _pool.xdxr(market, num)
+
+
+_FUND_TICK = Decimal("0.001")
+
+
+def _per_share(value, per=10) -> Decimal:
+    return Decimal(str(value or 0)) / per
+
+
+def _reference_close(prev_close: float, events: list[dict]) -> float:
+    """前一日收盘 + 当日生效的除权除息记录 → 参考前收（见模块说明）。没有记录时就是前一日收盘。"""
+    if not events:
+        return prev_close
+    price = Decimal(str(prev_close))
+    for e in events:
+        category = int(e["category"])
+        if category == 1:
+            cash, bonus, rights = _per_share(e.get("fenhong")), _per_share(e.get("songzhuangu")), _per_share(e.get("peigu"))
+            price = (price - cash + Decimal(str(e.get("peigujia") or 0)) * rights) / (1 + bonus + rights)
+        elif category == 11:
+            ratio = Decimal(str(e.get("suogu") or 0))
+            if ratio <= 0:
+                raise ProviderError(f"pytdx 扩缩股比例非法：{e.get('suogu')!r}")
+            price = price / ratio
+    return float(price.quantize(_FUND_TICK, rounding=ROUND_HALF_UP))
+
+
+def _event_days(xdxr: list[dict]) -> dict:
+    """除权除息记录按生效日归组，只留影响价格的类别（1 除权除息、11 扩缩股）。"""
+    days: dict[str, list] = {}
+    for e in xdxr:
+        if int(e.get("category") or 0) in (1, 11):
+            day = f"{int(e['year']):04d}-{int(e['month']):02d}-{int(e['day']):02d}"
+            days.setdefault(day, []).append(e)
+    return days
+
+
 def _minute_label(raw_dt: str) -> str:
     stamp = str(raw_dt)[:16]
     hhmm = stamp[11:]
@@ -301,8 +372,9 @@ class PytdxRawProvider:
     name = "pytdx"
     CONTRACT_VERSION = CONTRACT_VERSION
 
-    def __init__(self, query=None, page: int = PAGE):
+    def __init__(self, query=None, page: int = PAGE, xdxr=None):
         self._query = query or default_query
+        self._xdxr = xdxr or default_xdxr
         self._page = page
 
     def _fetch(self, code, category, key, stop_before: str | None, count: int | None = None) -> list[dict]:
@@ -334,10 +406,19 @@ class PytdxRawProvider:
         return rows
 
     def day_history(self, code, start, end) -> list:
-        if kind_of(code) != "index":
-            raise ProviderUnsupported(f"pytdx 冷备日线只服务指数（个股日线冷备是 BaoStock）：{code}")
+        kind = kind_of(code)
+        if kind not in ("index", "fund"):
+            raise ProviderUnsupported(f"pytdx 日线只服务指数与场内基金（个股日线冷备是 BaoStock）：{code}")
         raw = self._fetch(code, CATEGORY["day"], lambda r: str(r["datetime"])[:10], start)
-        batch, rows, prev_close, seen = new_batch_id(), [], None, set()
+        events = {}
+        if kind == "fund":
+            try:
+                events = _event_days(self._xdxr(*_market_num(code)))
+            except ProviderError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise ProviderError(f"pytdx {code} 除权记录: {type(exc).__name__}: {exc}") from exc
+        batch, rows, prev_close, prev_day, seen = new_batch_id(), [], None, "", set()
         for r in sorted(raw, key=lambda r: str(r["datetime"])):
             day = str(r["datetime"])[:10]
             if day in seen:
@@ -345,10 +426,13 @@ class PytdxRawProvider:
             seen.add(day)
             close = float(r["close"])
             if start <= day <= end:
+                # 生效日落在两根日线之间（停牌）的记录归到其后第一根
+                due = [e for d, es in sorted(events.items()) if prev_day < d <= day for e in es]
+                pc = None if prev_close is None else _reference_close(prev_close, due)
                 rows.append(RawDayRow(code, day, float(r["open"]), float(r["high"]), float(r["low"]), close,
-                                      float(r["vol"]), "lot", float(r["amount"]), "CNY", prev_close, 0,
+                                      float(r["vol"]), "lot", float(r["amount"]), "CNY", pc, 0,
                                       "final", batch))
-            prev_close = close
+            prev_close, prev_day = close, day
         return rows
 
     def _minute_rows(self, code, raw, state) -> list:

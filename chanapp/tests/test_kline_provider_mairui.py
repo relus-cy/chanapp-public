@@ -95,6 +95,13 @@ class MairuiTests(unittest.TestCase):
         self.assertEqual([(r.slot_end, r.state, r.trade_state, r.close) for r in rows],
                          [("2026-09-28 09:35", "forming", "traded", 3878.41)])
 
+    def test_fund_preopen_ref_reads_fund_realtime_endpoint(self):
+        # 场内基金不在个股端点（/hsstock/real/time 对 ETF 回 404/503），参考前收取基金实时的 yc（2026-12-01 录制）
+        p, t = self.provider(fixture("fd-real-588710.json"))
+        row = p.preopen_ref("sh588710", "2026-12-01")
+        self.assertEqual(t.calls[0], ("/fd/real/time/588710/{L}", {}))
+        self.assertEqual((row.code, row.trade_date, row.provenance, row.pc, row.close), ("sh588710", "2026-12-01", "preopen", 0.85, None))
+
     def test_preopen_ref_only_when_dated_today(self):
         p, _ = self.provider(fixture("real-600036.json"))
         self.assertIsNone(p.preopen_ref("sh600036", "2026-09-28"))

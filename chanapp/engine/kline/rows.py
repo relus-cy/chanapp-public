@@ -37,9 +37,14 @@ def market_of(code: str) -> str:
     raise ValueError(f"unsupported code: {code}")
 
 
+FUND_PREFIXES = ("sh5", "sz15", "sz16", "sz18")   # 场内基金：沪市 5 开头，深市 15/16/18 开头（ETF、LOF、封闭式）
+
+
 def kind_of(code: str) -> str:
     market_of(code)
-    return "index" if code.startswith(("sh000", "sz399")) else "stock"
+    if code.startswith(("sh000", "sz399")):
+        return "index"
+    return "fund" if code.startswith(FUND_PREFIXES) else "stock"
 
 
 def to_shares(volume: float | None, unit: str) -> float | None:

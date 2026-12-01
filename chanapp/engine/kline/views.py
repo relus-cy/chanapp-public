@@ -544,8 +544,9 @@ def read_bundle_with_quotes(conn, code, freqs, quote_codes, *, adjust="qfq", now
 
 def limit_ratio(code) -> str | None:
     """A 股涨跌停比例（十进制字符串）：科创板、创业板 20%，其余 10%（含主板风险警示股，沪深交易所已由 5% 调为
-    10%）；指数与港股没有涨跌停。北交所与上市初期不设涨跌幅的新股不在范围（计划 B 执行期澄清）。"""
-    if market_of(code) != "CN" or kind_of(code) == "index":
+    10%）；指数与港股没有涨跌停。北交所与上市初期不设涨跌幅的新股不在范围（计划 B 执行期澄清）。
+    场内基金的涨跌幅随跟踪标的的板块而定、价位到 0.001，这里不判，返回 None（不标涨停）。"""
+    if market_of(code) != "CN" or kind_of(code) in ("index", "fund"):
         return None
     return "0.20" if code.startswith(("sh68", "sz30")) else "0.10"
 

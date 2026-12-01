@@ -428,7 +428,7 @@ _MINUTE_FIELDS = ("trade_date", "open", "high", "low", "close", "volume", "volum
                   "amount", "state", "trade_state")
 # 分钟聚合与日线核对容差：A 股个股逐分相等；指数来源日线与分钟各自舍入到两位，
 # 回放实测 167 个指数日恰差 0.01（与 P8 的 0.01 舍入边界一致）；港股按来源评估的 0.0015。
-PRICE_TOL = {("CN", "stock"): 1e-6, ("CN", "index"): 0.0100001, ("HK", "stock"): 0.0015}
+PRICE_TOL = {("CN", "stock"): 1e-6, ("CN", "index"): 0.0100001, ("CN", "fund"): 1e-6, ("HK", "stock"): 0.0015}
 
 
 @dataclass

@@ -282,3 +282,51 @@ class PytdxRawTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FundDayTests(unittest.TestCase):
+    """场内基金（ETF/LOF）日线：pytdx 原始价 + 除权除息记录推参考前收（录制 2026-12-01 实录）。
+    失败方式：拆分日 pc 仍等于前收（前复权把拆分当成 -67% 暴跌）；分红日 pc 未扣现金；
+    半分位按浮点截断（1.945/2 落成 0.972）；除权记录取不到时照样交出 pc=前收 的行；仍走指数接口。"""
+
+    def day(self, name, code, start, end, xdxr=None):
+        data = json.loads((FIX / name).read_text())
+        q = FakeTdx(data["rows"])
+        calls = []
+
+        def fake_xdxr(market, num):
+            calls.append((market, num))
+            if xdxr is not None:
+                raise xdxr
+            return copy.deepcopy(data["xdxr"])
+
+        rows = pytdx_raw.PytdxRawProvider(query=q, xdxr=fake_xdxr).day_history(code, start, end)
+        return rows, q, calls
+
+    def test_split_day_reference_close_is_previous_close_divided_by_ratio(self):
+        rows, q, calls = self.day("day-sh588710-split.json", "sh588710", "2026-08-11", "2026-08-21")
+        self.assertEqual(q.calls[0][:4], ("fund", 9, 1, "588710"))
+        self.assertEqual(calls, [(1, "588710")])
+        by_day = {r.trade_date: r for r in rows}
+        self.assertEqual((by_day["2026-08-14"].close, by_day["2026-08-17"].pc), (3.16, 1.053))
+        self.assertEqual(by_day["2026-08-14"].pc, 3.13)               # 普通交易日：参考前收即前一日收盘
+        self.assertEqual(by_day["2026-08-18"].pc, 1.114)
+        self.assertEqual({(r.volume_unit, r.currency, r.sf, r.provenance) for r in rows},
+                         {("lot", "CNY", 0, "final")})
+
+    def test_two_splits_round_half_up_to_tick(self):
+        rows, _, _ = self.day("day-sz159516-splits.json", "sz159516", "2026-03-24", "2026-07-17")
+        by_day = {r.trade_date: r for r in rows}
+        self.assertEqual(by_day["2026-03-30"].pc, 0.83)               # 1.66 / 2
+        self.assertEqual(by_day["2026-07-10"].pc, 0.973)              # 1.945 / 2 = 0.9725，四舍五入到 0.001
+
+    def test_cash_dividend_day_reference_close_deducts_per_share_cash(self):
+        rows, _, _ = self.day("day-sh510300-dividend.json", "sh510300", "2026-01-13", "2026-01-23")
+        by_day = {r.trade_date: r for r in rows}
+        self.assertEqual(by_day["2026-01-19"].pc, 4.736)              # 4.859 − 1.23 / 10
+        self.assertEqual(by_day["2026-01-20"].pc, 4.738)
+
+    def test_xdxr_failure_fails_the_batch(self):
+        with self.assertRaises(raw.ProviderConnectionError):
+            self.day("day-sh588710-split.json", "sh588710", "2026-08-11", "2026-08-21",
+                     xdxr=raw.ProviderConnectionError("down"))

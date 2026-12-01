@@ -31,10 +31,10 @@ class InstanceConfig:
 
 
 def _default_markets() -> dict:
-    """产品默认取自绑定表，避免两处默认漂移。"""
+    """产品默认取自绑定表，避免两处默认漂移。市场来源以个股分钟绑定为准（场内基金等品种可另有主源）。"""
     from chanapp.engine.kline import bindings
     return {b.market: MarketConfig(b.primary, b.minute_fact_freq)
-            for b in bindings._DEFAULT_BINDINGS if b.item is bindings.F.MINUTE_HISTORY}
+            for b in bindings._DEFAULT_BINDINGS if b.item is bindings.F.MINUTE_HISTORY and b.kind == "stock"}
 
 
 def load_instance(path=None, *, environ=None) -> InstanceConfig:

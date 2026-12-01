@@ -135,7 +135,8 @@ class MairuiProvider:
                 if r.trade_date == today]
 
     def preopen_ref(self, code, trade_date) -> RawDayRow | None:
-        body = self._get(f"/hsstock/real/time/{code[2:]}/{{L}}", {})
+        group = "fd" if kind_of(code) == "fund" else "hsstock"     # 场内基金不在个股端点（实测 404/503）
+        body = self._get(f"/{group}/real/time/{code[2:]}/{{L}}", {})
         if not isinstance(body, dict) or str(body.get("t", ""))[:10] != trade_date:
             return None
         return RawDayRow(code, trade_date, None, None, None, None, None, "lot", None, "CNY",

@@ -53,11 +53,17 @@ def binding(market: str, kind: str, item) -> SourceBinding:
     return _INDEX[(market, _key_kind(item, kind), item)]
 
 
+def _instance_sources(b: SourceBinding, source: str) -> dict:
+    """实例的市场来源接管它的日线品种、全市场取数项与盘前参考前收；其余品种（如 A 股场内基金走 pytdx）保持产品默认。"""
+    if b.kind != "any" and b.item != F.PREOPEN_REF and b.kind not in REGISTRY[source].day_kinds:
+        return {}
+    return {"primary": source, "cold": b.cold if b.cold != source else None}
+
+
 def configure(markets) -> None:
     """启动时从产品默认生成绑定；市场内两个分钟取数项始终同粒度。"""
     global BINDINGS, _INDEX
-    BINDINGS = tuple(replace(b, primary=markets[b.market].source,
-                            cold=b.cold if b.cold != markets[b.market].source else None,
+    BINDINGS = tuple(replace(b, **_instance_sources(b, markets[b.market].source),
                             minute_fact_freq=(markets[b.market].minute_fact_freq
                                               if b.item in (F.MINUTE_HISTORY, F.MINUTE_LIVE) else None))
                      for b in _DEFAULT_BINDINGS)

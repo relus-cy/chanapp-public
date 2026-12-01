@@ -27,12 +27,15 @@ class InstanceConfigTests(unittest.TestCase):
         return instance.load_instance(self.path, environ={} if env is None else env)
 
     def test_instance_defaults_come_from_binding_table(self):
-        # 产品默认只有一处：实例默认与库级调用读到的绑定表一致
-        for b in bindings._DEFAULT_BINDINGS:
-            selected = instance.InstanceConfig().markets[b.market]
-            self.assertEqual(selected.source, b.primary)
-            if b.item in (bindings.F.MINUTE_HISTORY, bindings.F.MINUTE_LIVE):
-                self.assertEqual(selected.minute_fact_freq, b.minute_fact_freq)
+        # 产品默认只有一处：默认实例生成的运行时绑定与库级调用读到的绑定表逐行相同
+        # （有意改写，2026-12-01：A 股场内基金的 K 线主源是 pytdx，不再要求每行主源都等于市场来源）
+        saved = (bindings.BINDINGS, bindings._INDEX)
+        self.addCleanup(lambda: setattr(bindings, "BINDINGS", saved[0]) or setattr(bindings, "_INDEX", saved[1]))
+        markets = instance.InstanceConfig().markets
+        self.assertEqual({m: (v.source, v.minute_fact_freq) for m, v in markets.items()},
+                         {"CN": ("mairui", "m15"), "HK": ("longbridge", "m30")})
+        bindings.configure(markets)
+        self.assertEqual(bindings.BINDINGS, bindings._DEFAULT_BINDINGS)
 
     def test_registry_matches_provider_capabilities(self):
         # 能力与凭据名必须与 provider 实现一致，否则启动校验放行、首取才失败

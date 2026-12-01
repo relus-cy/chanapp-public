@@ -33,7 +33,7 @@ REGISTRY = {
     "baostock": ProviderSpec("chanapp.engine.kline.providers.baostock_raw", "BaostockRawProvider", "CN",
                              ("stock",), (), calendar=True),
     "pytdx": ProviderSpec("chanapp.engine.kline.providers.pytdx_raw", "PytdxRawProvider", "CN",
-                          ("index",), ("m5", "m15")),
+                          ("index", "fund"), ("m5", "m15")),
     "yahoo": ProviderSpec("chanapp.engine.kline.providers.yahoo_raw", "YahooRawProvider", "HK",
                           ("stock",), ("m30",)),
 }
@@ -46,6 +46,12 @@ BINDING_DEFAULTS = (
     ("CN", "index", 'day_history', "mairui", "pytdx", "P8"),
     ("CN", "index", 'minute_history', "mairui", "pytdx", "P8", "m15"),
     ("CN", "index", 'minute_live', "mairui", "pytdx", "P3", "m15"),
+    # 场内基金：麦蕊个股端点不认基金代码，基金端点只有日周月线、不给参考前收；K 线由 pytdx 主供（日线参考前收由
+    # 除权除息记录推出），没有冷备。盘前参考前收是市场来源能力，仍随实例的 A 股来源。
+    ("CN", "fund", 'day_history', "pytdx", None, "PF1"),
+    ("CN", "fund", 'minute_history', "pytdx", None, "PF2", "m15"),
+    ("CN", "fund", 'minute_live', "pytdx", None, "PF3", "m15"),
+    ("CN", "fund", 'preopen_ref', "mairui", None, "PF4"),
     ("CN", "any", 'session_calendar', "mairui", "baostock", "P5"),
     ("CN", "any", 'instrument_list', "mairui", "baostock", "P6"),
     ("HK", "stock", 'day_history', "longbridge", "yahoo", "PH1"),
