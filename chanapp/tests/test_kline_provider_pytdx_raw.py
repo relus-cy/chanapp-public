@@ -330,3 +330,19 @@ class FundDayTests(unittest.TestCase):
         with self.assertRaises(raw.ProviderConnectionError):
             self.day("day-sh588710-split.json", "sh588710", "2026-08-11", "2026-08-21",
                      xdxr=raw.ProviderConnectionError("down"))
+
+
+class LargeVolumeTests(unittest.TestCase):
+    """低价高成交的场内基金，一根 m15 的真实成交量可以超过 2**32 股（2026-12-01 生产首开 sz159516 时，
+    9 月窗口翻页带到 07-31 09:45 那根，整批被当作回绕拒收，窗口取数失败、触发退避，当天参考前收也没确认）。
+    回绕的判据是量与额对不上：成交额 ÷ 成交量 必须落在当根价位内。"""
+
+    NOW = datetime(2026, 12, 1, 16, 0)
+
+    def test_genuine_volume_above_2_pow_32_is_kept(self):
+        q = FakeTdx(_rows("m15-sz159516-20260731.json"))
+        rows = pytdx_raw.PytdxRawProvider(query=q).minute_history(
+            "sz159516", "m15", "2026-07-31 09:30", "2026-07-31 15:00", now=self.NOW)
+        self.assertEqual(len(rows), 16)
+        first = rows[0]
+        self.assertEqual((first.slot_end, first.volume, first.volume_unit), ("2026-07-31 09:45", 4524236800.0, "share"))

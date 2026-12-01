@@ -11,7 +11,9 @@ spec §5.1 F1/F2/F3、§5.2、§8。
 - 标签（D11a）：pytdx 分钟是末端标签，但部分主站把上午末根（11:30 收）标成 13:00（2026-09-14 盘中实测），
   另一些主站标 11:30（2026-09-26 录制）。本模块把 13:00 归一为 11:30；同日两者并存视为串包，抛 ProviderError。
 - 盘前占位：服务端对未开盘时段预发 O=H=L=C=前收、vol 为 denormal（~5.9e-39）的行，按 vol < 1 丢弃。
-- 回绕：volume ≥ 2**32 视为计数器回绕，整批抛 ProviderError，不入库。
+- 回绕：volume ≥ 2**32 且量与额对不上（成交额 ÷ 成交量 不在当根 [最低, 最高] ±1% 内；日线量为手、按 ×100 折股）
+  视为计数器回绕，整批抛 ProviderError，不入库。低价高成交的基金一根 m15 真实成交可超 2**32 股（159516
+  2026-07-31 09:45 为 45.2 亿股，额 ÷ 量 = 0.711），量额一致时照常入库。指数的量口径各源不一，超限一律拒收。
 - 分页：offset 0 为最新一页，向更早翻页直到越过请求起点或见底；越界行按范围过滤（pytdx 只能按偏移取）。
 - history 行记 closed，live 行只留当日、记 forming（计划 A 决定 8）。
 - 主站池、选站、连接与故障切换、category 映射由旧实现迁入（计划 A 决定 11），
@@ -92,6 +94,16 @@ def _market_num(code: str) -> tuple[int, str]:
     if code.startswith("sz"):
         return 0, code[2:]
     raise ProviderError(f"pytdx 不支持: {code}")
+
+
+def _volume_matches_amount(r, category) -> bool:
+    """成交额 ÷ 成交量（股）落在当根价位 ±1% 内：量是真实的，不是回绕。"""
+    shares = float(r["vol"]) * (100 if category == CATEGORY["day"] else 1)
+    try:
+        vwap = float(r["amount"]) / shares
+    except (TypeError, ValueError, ZeroDivisionError):
+        return False
+    return float(r["low"]) * 0.99 <= vwap <= float(r["high"]) * 1.01
 
 
 class _EmptyPage(RuntimeError):
@@ -401,8 +413,8 @@ class PytdxRawProvider:
             offset += n
         rows = [r for p in pages for r in p if float(r["vol"]) >= 1]   # 盘前占位
         for r in rows:
-            if float(r["vol"]) >= VOLUME_WRAP:
-                raise ProviderError(f"pytdx {code} {r['datetime']} 成交量 {r['vol']} ≥ 2**32，疑似回绕")
+            if float(r["vol"]) >= VOLUME_WRAP and (kind == "index" or not _volume_matches_amount(r, category)):
+                raise ProviderError(f"pytdx {code} {r['datetime']} 成交量 {r['vol']} ≥ 2**32 且与成交额对不上，疑似回绕")
         return rows
 
     def day_history(self, code, start, end) -> list:
