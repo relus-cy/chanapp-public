@@ -1,12 +1,16 @@
-/* 主图均线设置的前端纯函数：读取与清洗本地保存、开关、改周期、增删与简单移动平均。
-   每条线是 {n 周期, on 开关, slot 色位}；颜色只由色位决定（index.html 的 --ma-1…--ma-7），
-   改周期、开关、排序都不换色，新线取最小空色位。设置是全局的，各 K 线周期共用。
+/* 主图均线设置的前端纯函数：读取与清洗本地保存、开关、改周期、改颜色与线宽、增删与简单移动平均。
+   每条线是 {n 周期, on 开关, slot 色位, color? 自选色 '#rrggbb', width? 线宽 1–4 px}；
+   默认颜色由色位决定（index.html 的 --ma-1…--ma-10，随日夜主题），自选色日夜固定；
+   没有 color、width 字段就用色位色和 DEFAULT_WIDTH。改周期、开关、排序都不换色，新线取最小空色位。
+   色位色板规则：OKLCH 取色，日夜两套对图表底色 ≥3:1，与结构金、涨红跌青、唐奇安品红/橙及彼此的
+   OKLab 距离 ≥0.08。设置是全局的，各 K 线周期共用。
    与 app.js 同为 classic script（页面在 app.js 前加载，挂 chanMa 全局；node 测试直接 require）。 */
 (function (root) {
   'use strict';
 
   var STORE_KEY = 'chanapp-ma';
-  var MAX = 7, MIN_N = 2, MAX_N = 999;
+  var MAX = 10, MIN_N = 2, MAX_N = 999;
+  var MIN_W = 1, MAX_W = 4, DEFAULT_WIDTH = 1;
   var DEFAULTS = [5, 13, 20, 55, 144, 250];
   var DEFAULT_ON = [5, 13, 20];
   var ADD_CANDIDATES = [10, 30, 60, 89, 120, 34, 233];   // 添加时依次取第一个未用的周期
@@ -19,6 +23,10 @@
 
   function validN(n) { return typeof n === 'number' && n % 1 === 0 && n >= MIN_N && n <= MAX_N; }
 
+  function normColor(c) { return typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null; }
+
+  function validW(w) { return typeof w === 'number' && w % 1 === 0 && w >= MIN_W && w <= MAX_W; }
+
   function freeSlot(lines) {
     for (var s = 0; s < MAX; s++) {
       if (!lines.some(function (l) { return l.slot === s; })) return s;
@@ -26,13 +34,17 @@
     return -1;
   }
 
-  // 逐条清洗：周期越界、非整数或重复的丢弃，至多保留 7 条；有效且未占用的色位保留，其余按出现顺序分配最小空位
+  // 逐条清洗：周期越界、非整数或重复的丢弃，至多保留 10 条；有效且未占用的色位保留，其余按出现顺序分配最小空位
   function sanitize(list) {
     var kept = [];
     list.forEach(function (raw) {
       if (kept.length >= MAX || !raw || typeof raw !== 'object' || !validN(raw.n)) return;
       if (kept.some(function (l) { return l.n === raw.n; })) return;
-      kept.push({ n: raw.n, on: raw.on === true, slot: raw.slot });
+      var line = { n: raw.n, on: raw.on === true, slot: raw.slot };
+      var color = normColor(raw.color);
+      if (color) line.color = color;       // 非法的自选色、线宽只丢样式，线保留
+      if (validW(raw.width)) line.width = raw.width;
+      kept.push(line);
     });
     var taken = {};
     kept.forEach(function (l) {
@@ -63,7 +75,26 @@
     try { set(STORE_KEY, JSON.stringify(cfg)); } catch (_) {}
   }
 
-  function copy(cfg) { return cfg.map(function (l) { return { n: l.n, on: l.on, slot: l.slot }; }); }
+  function copy(cfg) {
+    return cfg.map(function (l) {
+      var c = { n: l.n, on: l.on, slot: l.slot };
+      if (l.color) c.color = l.color;
+      if (l.width) c.width = l.width;
+      return c;
+    });
+  }
+
+  // 自选色：color 为 null 回到色位色；不是 #rrggbb 的值被拒绝，原样返回
+  function setColor(cfg, n, color) {
+    var v = color === null ? null : normColor(color);
+    if (color !== null && !v) return cfg;
+    return copy(cfg).map(function (l) { if (l.n === n) { if (v) l.color = v; else delete l.color; } return l; });
+  }
+
+  function setWidth(cfg, n, width) {
+    if (!validW(width)) return cfg;
+    return copy(cfg).map(function (l) { if (l.n === n) l.width = width; return l; });
+  }
 
   function toggle(cfg, n) {
     return copy(cfg).map(function (l) { if (l.n === n) l.on = !l.on; return l; });
@@ -106,8 +137,8 @@
     return out;
   }
 
-  var api = { STORE_KEY: STORE_KEY, MAX: MAX, MIN_N: MIN_N, MAX_N: MAX_N, defaults: defaults, readConfig: readConfig,
-    writeConfig: writeConfig, toggle: toggle, setPeriod: setPeriod, canAdd: canAdd, add: add, remove: remove, sma: sma };
+  var api = { STORE_KEY: STORE_KEY, MAX: MAX, MIN_W: MIN_W, MAX_W: MAX_W, DEFAULT_WIDTH: DEFAULT_WIDTH, MIN_N: MIN_N, MAX_N: MAX_N, defaults: defaults, readConfig: readConfig,
+    writeConfig: writeConfig, toggle: toggle, setColor: setColor, setWidth: setWidth, setPeriod: setPeriod, canAdd: canAdd, add: add, remove: remove, sma: sma };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.chanMa = api;
 })(this);

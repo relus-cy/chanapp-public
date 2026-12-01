@@ -17,7 +17,10 @@ async page => {
       ' mainHorz: charts.main.options().crosshair.horzLine.visible, subHorz: charts.macdChart.options().crosshair.horzLine.visible}; };' +
       // Counts crosshair events on both charts (an extra listener, no state writes): a resting pointer must go quiet.
       ' window.__watchCross = function () { window.__crossEvents = 0; var n = function () { window.__crossEvents++; };' +
-      ' charts.main.subscribeCrosshairMove(n); charts.macdChart.subscribeCrosshairMove(n); };';
+      ' charts.main.subscribeCrosshairMove(n); charts.macdChart.subscribeCrosshairMove(n); };' +
+      // Drawn moving-average series as the chart holds them: period -> color, pixel width, point count.
+      ' window.__maLines = function () { var o = {}; Object.keys(maSeries).forEach(function (n) { var q = maSeries[n].options();' +
+      ' o[n] = {color: q.color, width: q.lineWidth, points: maSeries[n].data().length}; }); return o; };';
     await route.fulfill({response, body: source.replace(/\}\)\(\);\s*$/, probe + '})();')});
   });
   const probe = () => page.evaluate(() => window.__chartProbe && window.__chartProbe());
@@ -287,7 +290,7 @@ async page => {
   await page.locator('#subSegPop:not([hidden])').waitFor();
   pops.indicator = await popStyle('#subSegPop');
   await page.keyboard.press('Escape');
-  // MA settings: defaults, edit a period in place (color slot kept), reject a duplicate, fill to 7, persist across reload.
+  // MA settings: defaults, edit a period in place (color slot kept), reject a duplicate, fill to 10, persist across reload.
   const maChips = () => page.$$eval('#maSeg button[data-ma]', bs => bs.map(b =>
     (b.classList.contains('active') ? '+' : '-') + b.textContent + '@' + b.querySelector('.dot').style.background));
   check(JSON.stringify(await maChips()) === JSON.stringify(['+MA5@var(--ma-1)', '+MA13@var(--ma-2)', '+MA20@var(--ma-3)',
@@ -317,15 +320,15 @@ async page => {
   check((await page.locator('#maErr').innerText()) === '', 'a successful Enter leaves no error: ' + await page.locator('#maErr').innerText());
   check(await page.locator('#maRows .ma-row[data-ma="21"] .ma-n').evaluate(e => e === document.activeElement),
     'focus stays on the edited period');
-  await page.locator('#maAdd').click();
-  check(!(await page.locator('#maAdd').isEnabled()) && (await page.locator('#maRows .ma-row').count()) === 7,
-    'MA list stops at 7 and disables adding');
+  while (await page.locator('#maAdd').isEnabled()) await page.locator('#maAdd').click();
+  check(!(await page.locator('#maAdd').isEnabled()) && (await page.locator('#maRows .ma-row').count()) === 10,
+    'MA list stops at 10 and disables adding');
   await page.locator('#maRows .ma-row[data-ma="144"] .ma-on').check();
   // Deleting keeps the settings open, so several lines can be removed in a row.
   await page.locator('#maRows .ma-row[data-ma="250"] .ma-del').click();
   check(await page.locator('#maPop').isVisible(), 'deleting a line keeps MA settings open');
   await page.locator('#maRows .ma-row[data-ma="55"] .ma-del').click();
-  check(await page.locator('#maRows .ma-row').count() === 5 && await page.locator('#maAdd').isEnabled(),
+  check(await page.locator('#maRows .ma-row').count() === 8 && await page.locator('#maAdd').isEnabled(),
     'second delete works and frees a slot');
   await page.locator('#maAdd').click();
   await page.locator('#maAdd').click();
@@ -348,6 +351,45 @@ async page => {
   await page.locator('#maReset').click();
   await page.keyboard.press('Escape');
   check((await maChips())[0] === '+MA5@var(--ma-1)' && (await maChips()).length === 6, 'reset restores MA defaults');
+  // Per-line color and width: set through the popover, read back from the drawn series, kept across reload,
+  // applied without refetching chart data, and cleared by "恢复默认".
+  const maLines = () => page.evaluate(() => window.__maLines());
+  const slotColor = i => page.evaluate(n => getComputedStyle(document.documentElement).getPropertyValue('--ma-' + n).trim(), i);
+  const chartFetches = charts.length;
+  const defaultLines = await maLines();
+  check(JSON.stringify(Object.keys(defaultLines)) === JSON.stringify(['5', '13', '20']) &&
+    defaultLines[5].color === await slotColor(1) && defaultLines[13].color === await slotColor(2) &&
+    [5, 13, 20].every(n => defaultLines[n].width === 1 && defaultLines[n].points > 200), 'MA lines default to slot color and 1px: ' + JSON.stringify(defaultLines));
+  await page.locator('#maSetBtn').click();
+  await page.locator('#maRows .ma-row[data-ma="13"] .ma-sw').click();
+  await page.locator('#maRows .ma-picker .ma-hex').fill('#FF8800');
+  await page.locator('#maRows .ma-picker .ma-hex').press('Enter');
+  await page.locator('#maRows .ma-row[data-ma="13"] .ma-w').selectOption('3');
+  const styled = await maLines();
+  check(styled[13].color === '#ff8800' && styled[13].width === 3 && styled[5].color === defaultLines[5].color &&
+    styled[5].width === 1 && styled[20].width === 1, 'MA13 draws #ff8800 at 3px, others untouched: ' + JSON.stringify(styled));
+  check(await page.locator('#maRows .ma-row[data-ma="13"] .ma-sw').evaluate(e => e.style.background) === 'rgb(255, 136, 0)',
+    'swatch shows the chosen color');
+  check(await page.locator('#maSeg button[data-ma="13"] .dot').evaluate(e => e.style.background) === 'rgb(255, 136, 0)',
+    'switch dot follows the chosen color');
+  await page.locator('#maRows .ma-row[data-ma="20"] .ma-sw').click();
+  await page.locator('#maRows .ma-picker .ds-swatches button').nth(7).click();
+  const picked = await maLines();
+  check(picked[20].color === await slotColor(8), 'preset swatch applies the slot-8 color: ' + JSON.stringify(picked[20]));
+  check(charts.length === chartFetches, 'styling MA lines must not refetch chart data');
+  await page.reload();
+  await page.locator('#maSeg button[data-ma="13"]').waitFor();
+  await page.waitForFunction(() => window.__maLines && Object.keys(window.__maLines()).length === 3);
+  const after = await maLines();
+  check(after[13].color === '#ff8800' && after[13].width === 3 && after[20].color === picked[20].color,
+    'MA styles persist across reload: ' + JSON.stringify(after));
+  await page.locator('#maSetBtn').click();
+  check(await page.locator('#maRows .ma-row[data-ma="13"] .ma-w').inputValue() === '3', 'width select shows the saved width');
+  await page.locator('#maReset').click();
+  const cleared = await maLines();
+  check(cleared[13].color === await slotColor(2) && cleared[13].width === 1 && cleared[20].color === await slotColor(3),
+    'reset clears per-line color and width: ' + JSON.stringify(cleared));
+  await page.keyboard.press('Escape');
   await page.locator('#wlForm input').fill('上证');
   await page.locator('.wl-drop .cand').first().waitFor();
   pops.search = await popStyle('#sidebar .wl-drop');

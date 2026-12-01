@@ -38,6 +38,33 @@ test('all six default moving-average controls toggle independently and survive p
   for (const period of [55, 144, 250]) await expect(browser).toHaveClass(screen.getByRole('button', `MA${period}`), /active/);
 });
 
+test('a moving-average line takes its own color and width, keeps them across reload and period change', async ({ app, browser, screen }) => {
+  const probe = `window.__maLines = function () { var o = {}; Object.keys(maSeries).forEach(function (n) {
+    var q = maSeries[n].options(); o[n] = { color: q.color, width: q.lineWidth }; }); return o; };`;
+  const source = await probedAppSource(probe);
+  await browser.route(/\/app\.js(\?|$)/, route => route.fulfill({ body: source, contentType: 'application/javascript' }));
+  await openChart({ app, browser });
+  const lines = () => browser.evaluate(() => window.__maLines());
+  const slot2 = await browser.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ma-2').trim());
+  await expect.poll(lines).toEqual({
+    5: { color: await browser.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ma-1').trim()), width: 1 },
+    13: { color: slot2, width: 1 },
+    20: { color: await browser.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ma-3').trim()), width: 1 },
+  });
+  await browser.locator('#maSetBtn').click();
+  await browser.locator('#maRows .ma-row[data-ma="13"] .ma-sw').click();
+  await browser.locator('#maRows .ma-picker .ma-hex').fill('#00AA55');
+  await browser.locator('#maRows .ma-picker .ma-hex').press('Enter');
+  await browser.locator('#maRows .ma-row[data-ma="13"] .ma-w').selectOption('4px');
+  await expect.poll(async () => (await lines())[13]).toEqual({ color: '#00aa55', width: 4 });
+  expect((await lines())[5].width).toBe(1);
+  await browser.reload();
+  await expect(browser.locator('#maSeg button[data-ma="13"]')).toBeVisible();
+  await expect.poll(async () => (await lines())[13]).toEqual({ color: '#00aa55', width: 4 });
+  await chartAction(browser, () => screen.getByRole('button', '60分').tap(), /\/api\/chart\?.*freq=m60&/);
+  await expect.poll(async () => (await lines())[13]).toEqual({ color: '#00aa55', width: 4 });
+});
+
 test('four subchart indicators show the pinned sample values and remain selected across periods', async ({ app, browser, screen }) => {
   await openChart({ app, browser });
   await chartAction(browser, () => screen.getByRole('button', '不复权').tap(), /\/api\/chart\?.*adjust=raw&/);

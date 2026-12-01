@@ -35,7 +35,7 @@
     p.up = up; p.down = down; p.gold = gold;
     p.upA = hexA(up, .45); p.downA = hexA(down, .45); p.goldA = hexA(gold, .55);
     p.zsFill = hexA(gold, chart.zsFillA); p.zsLine = hexA(gold, chart.zsLineA);
-    p.ma = [1, 2, 3, 4, 5, 6, 7].map(function (i) { return v('--ma-' + i); });   // 均线色位 0–6
+    p.ma = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (i) { return v('--ma-' + i); });   // 均线色位 0–9
     p.dc = v('--dc'); p.dcStop = v('--dc-stop');
     return p;
   }
@@ -1270,7 +1270,9 @@
   var maData = {};
 
   function maLine(n) { return maConfig.filter(function (l) { return l.n === n; })[0]; }
-  function maColor(n) { var l = maLine(n); return l ? P.ma[l.slot] : P.ma[0]; }
+  var maPickN = null;  // 正在选色的那条线的周期；浮层关闭或该线被删时清空
+  function maLineColor(l) { return l.color || P.ma[l.slot]; }   // 自选色日夜固定，否则取当前主题的色位色
+  function maColor(n) { var l = maLine(n); return l ? maLineColor(l) : P.ma[0]; }
 
   function computeMAs() {
     maData = {};
@@ -1290,11 +1292,11 @@
       if (!l.on) return;
       if (!maSeries[l.n]) {
         maSeries[l.n] = charts.main.addSeries(LightweightCharts.LineSeries, {
-          color: P.ma[l.slot], lineWidth: 1,
+          color: maLineColor(l), lineWidth: l.width || chanMa.DEFAULT_WIDTH,
           priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
         });
       } else {
-        maSeries[l.n].applyOptions({ color: P.ma[l.slot] });
+        maSeries[l.n].applyOptions({ color: maLineColor(l), lineWidth: l.width || chanMa.DEFAULT_WIDTH });
       }
       var arr = maData[l.n] || [];
       maSeries[l.n].setData(klineData.map(function (b, i) {
@@ -1303,11 +1305,38 @@
     });
   }
 
-  function maDot(slot) {
+  function maCss(l) { return l.color || 'var(--ma-' + (l.slot + 1) + ')'; }
+
+  function maDot(l) {
     var dot = document.createElement('i');
     dot.className = 'dot';
-    dot.style.background = 'var(--ma-' + (slot + 1) + ')';
+    dot.style.background = maCss(l);
     return dot;
+  }
+
+  // 选色面板：色位色板（当前主题的实际色值，选中后固定）、回到默认色、#RRGGBB 输入；展开在被选线的那一行下面
+  function maPicker(l) {
+    var box = document.createElement('div');
+    box.className = 'ma-picker';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'MA' + l.n + ' 颜色');
+    var sws = document.createElement('div');
+    sws.className = 'ds-swatches';
+    sws.setAttribute('role', 'group'); sws.setAttribute('aria-label', '色位色板');
+    swatches(sws, P.ma, l.color, 'color');
+    var auto = document.createElement('button');
+    auto.type = 'button'; auto.className = 'ma-auto'; auto.textContent = '默认色（随主题）';
+    var hex = document.createElement('div');
+    hex.className = 'ds-hex';
+    var chip = document.createElement('i');
+    chip.style.background = maCss(l);
+    var input = document.createElement('input');
+    input.type = 'text'; input.className = 'ma-hex'; input.maxLength = 7; input.spellcheck = false;
+    input.autocomplete = 'off'; input.placeholder = '#RRGGBB'; input.value = l.color ? l.color.toUpperCase() : '';
+    input.setAttribute('aria-label', 'MA' + l.n + ' 颜色值（#RRGGBB）');
+    hex.appendChild(chip); hex.appendChild(input);
+    box.appendChild(sws); box.appendChild(hex); box.appendChild(auto);
+    return box;
   }
 
   // 开关分段（设置钮之前）与设置浮层的行，都按 maConfig 重画
@@ -1320,7 +1349,7 @@
       b.dataset.ma = String(l.n);
       b.className = l.on ? 'active' : '';
       b.setAttribute('aria-pressed', l.on ? 'true' : 'false');
-      b.appendChild(maDot(l.slot));
+      b.appendChild(maDot(l));
       b.appendChild(document.createTextNode('MA' + l.n));
       seg.insertBefore(b, setBtn);
     });
@@ -1334,7 +1363,6 @@
       on.type = 'checkbox'; on.checked = l.on; on.className = 'ma-on';
       on.setAttribute('aria-label', '显示 MA' + l.n);
       var label = document.createElement('label');
-      label.appendChild(maDot(l.slot));
       label.appendChild(document.createTextNode('MA'));
       var num = document.createElement('input');
       num.type = 'number'; num.min = String(chanMa.MIN_N); num.max = String(chanMa.MAX_N); num.step = '1';
@@ -1345,23 +1373,46 @@
       del.type = 'button'; del.className = 'ma-del';
       del.setAttribute('aria-label', '删除 MA' + l.n);
       del.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-      row.appendChild(on); row.appendChild(label); row.appendChild(del);
+      var sw = document.createElement('button');
+      sw.type = 'button'; sw.className = 'ma-sw'; sw.style.background = maCss(l);
+      sw.setAttribute('aria-label', 'MA' + l.n + ' 颜色');
+      sw.setAttribute('aria-expanded', maPickN === l.n ? 'true' : 'false');
+      var wid = document.createElement('select');
+      wid.className = 'ma-w';
+      wid.setAttribute('aria-label', 'MA' + l.n + ' 线宽');
+      for (var w = chanMa.MIN_W; w <= chanMa.MAX_W; w++) {
+        var opt = document.createElement('option');
+        opt.value = String(w); opt.textContent = w + 'px';
+        wid.appendChild(opt);
+      }
+      wid.value = String(l.width || chanMa.DEFAULT_WIDTH);
+      row.appendChild(on); row.appendChild(label); row.appendChild(sw); row.appendChild(wid); row.appendChild(del);
       rows.appendChild(row);
+      if (maPickN === l.n) rows.appendChild(maPicker(l));
     });
     var full = !chanMa.canAdd(maConfig);
     el('maAdd').disabled = full;
     el('maAdd').textContent = full ? '已满 ' + chanMa.MAX + ' 条' : '添加均线';
   }
 
+  // 浮层向上弹出：高度不超过设置钮上方的可见空间（窄屏页面上方空间小），放不下时浮层内滚动
+  function fitMaPop() {
+    var pop = el('maPop');
+    pop.style.maxHeight = Math.max(160, Math.min(560, el('maWrap').getBoundingClientRect().top - 8)) + 'px';
+  }
+
   // 设置改动立即生效并保存；focusN 为重画后要把焦点放回的那一行
   function applyMa(next, focus) {
     maConfig = next;
+    if (maPickN != null && !maLine(maPickN)) maPickN = null;
     chanMa.writeConfig(function (k, v) { localStorage.setItem(k, v); }, maConfig);
     computeMAs();
     refreshMaSeries();
     renderMaControls();
+    fitMaPop();
     if (focus) {
-      var target = focus.n != null && el('maRows').querySelector('.ma-row[data-ma="' + focus.n + '"] ' + focus.sel);
+      var target = focus.abs ? el('maRows').querySelector(focus.abs)
+        : focus.n != null && el('maRows').querySelector('.ma-row[data-ma="' + focus.n + '"] ' + focus.sel);
       (target || el(focus.fallback || 'maAdd')).focus();
     }
   }
@@ -1369,7 +1420,9 @@
   function wireMaSeg() {
     var wrap = el('maWrap'), btn = el('maSetBtn'), pop = el('maPop');
     function setOpen(open) {
+      if (!open && maPickN != null) { maPickN = null; renderMaControls(); }
       pop.hidden = !open;
+      if (open) fitMaPop();
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
       btn.classList.toggle('active', open);
       el('maErr').textContent = '';
@@ -1394,6 +1447,7 @@
       }
       el('maErr').textContent = '';
       input.dataset.committed = '1';
+      if (maPickN === n) maPickN = +String(input.value).trim();
       applyMa(r.config, { n: +String(input.value).trim(), sel: byEnter ? '.ma-n' : '.ma-del' });
     }
     el('maRows').addEventListener('change', function (e) {
@@ -1401,12 +1455,27 @@
       if (e.target.classList.contains('ma-on')) {
         var n = +row.dataset.ma;
         applyMa(chanMa.toggle(maConfig, n), { n: n, sel: '.ma-on' });
+      } else if (e.target.classList.contains('ma-w')) {
+        var wn = +row.dataset.ma;
+        applyMa(chanMa.setWidth(maConfig, wn, +e.target.value), { n: wn, sel: '.ma-w' });
       } else if (e.target.classList.contains('ma-n')) {
         commitPeriod(e.target);
       }
     });
     el('maRows').addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && e.target.classList.contains('ma-n')) { e.preventDefault(); commitPeriod(e.target, true); }
+      if (e.key === 'Enter' && e.target.classList.contains('ma-hex')) {
+        e.preventDefault();
+        var v = e.target.value.trim().replace(/^#?/, '#');
+        var next = chanMa.setColor(maConfig, maPickN, v);
+        if (next === maConfig) {
+          e.target.setAttribute('aria-invalid', 'true');
+          el('maErr').textContent = '颜色须为 #RRGGBB';
+          return;
+        }
+        el('maErr').textContent = '';
+        applyMa(next, { abs: '.ma-picker .ma-hex' });
+      }
     });
     el('maRows').addEventListener('focusout', function (e) {
       if (!e.target.classList || !e.target.classList.contains('ma-n') || e.target.getAttribute('aria-invalid') !== 'true') return;
@@ -1416,6 +1485,24 @@
       if (el('maErr').textContent) el('maErr').textContent += '，已还原为 ' + row.dataset.ma;
     });
     el('maRows').addEventListener('click', function (e) {
+      var sw = e.target.closest('.ma-sw');
+      if (sw) {
+        var sn = +sw.closest('.ma-row').dataset.ma;
+        maPickN = maPickN === sn ? null : sn;
+        el('maErr').textContent = '';
+        renderMaControls();
+        var open = el('maRows').querySelector('.ma-picker .ma-hex');
+        (maPickN != null && open ? open : el('maRows').querySelector('.ma-row[data-ma="' + sn + '"] .ma-sw')).focus();
+        return;
+      }
+      var pick = e.target.closest('.ma-picker button');
+      if (pick) {
+        var pn = maPickN;
+        el('maErr').textContent = '';
+        applyMa(chanMa.setColor(maConfig, pn, pick.classList.contains('ma-auto') ? null : pick.dataset.color),
+          { abs: '.ma-row[data-ma="' + pn + '"] .ma-sw' });
+        return;
+      }
       var del = e.target.closest('.ma-del'); if (!del) return;
       var n = +del.closest('.ma-row').dataset.ma;
       var i = maConfig.map(function (l) { return l.n; }).indexOf(n);
@@ -1433,6 +1520,7 @@
     });
     el('maReset').addEventListener('click', function () {
       el('maErr').textContent = '';
+      maPickN = null;
       applyMa(chanMa.defaults(), { fallback: 'maReset' });
     });
     wrap.addEventListener('focusout', function (e) {
@@ -1450,8 +1538,14 @@
           typing.value = typing.closest('.ma-row').dataset.ma;
           typing.removeAttribute('aria-invalid');
         }
-        setOpen(false); btn.focus();
         e.stopImmediatePropagation();
+        if (maPickN != null && typing && typing.closest && typing.closest('.ma-picker')) {   // 在选色面板里，Esc 先收面板
+          var pn = maPickN;
+          maPickN = null; el('maErr').textContent = ''; renderMaControls();
+          el('maRows').querySelector('.ma-row[data-ma="' + pn + '"] .ma-sw').focus();
+          return;
+        }
+        setOpen(false); btn.focus();
       }
     });
     renderMaControls();
@@ -1606,8 +1700,14 @@
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !pop.hidden) {
-        setOpen(false); btn.focus();
-        e.stopImmediatePropagation();  // 已消费 Esc：下层浮层（aiPop/rulesPop）不再同键连关
+        e.stopImmediatePropagation();
+        if (maPickN != null && typing && typing.closest && typing.closest('.ma-picker')) {   // 在选色面板里，Esc 先收面板
+          var pn = maPickN;
+          maPickN = null; el('maErr').textContent = ''; renderMaControls();
+          el('maRows').querySelector('.ma-row[data-ma="' + pn + '"] .ma-sw').focus();
+          return;
+        }
+        setOpen(false); btn.focus();  // 已消费 Esc：下层浮层（aiPop/rulesPop）不再同键连关
       }
     });
   }
@@ -1734,8 +1834,14 @@
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !pop.hidden) {
-        setOpen(false); btn.focus();
         e.stopImmediatePropagation();
+        if (maPickN != null && typing && typing.closest && typing.closest('.ma-picker')) {   // 在选色面板里，Esc 先收面板
+          var pn = maPickN;
+          maPickN = null; el('maErr').textContent = ''; renderMaControls();
+          el('maRows').querySelector('.ma-row[data-ma="' + pn + '"] .ma-sw').focus();
+          return;
+        }
+        setOpen(false); btn.focus();
       }
     });
     syncDcControl();
