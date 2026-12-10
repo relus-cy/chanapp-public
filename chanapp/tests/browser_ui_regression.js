@@ -112,6 +112,7 @@ async page => {
       }
       json = {status: 'unconfigured', adjust: url.searchParams.get('adjust'), schema_version: 'chanpy_v2', calculation_id: 'fixture-v1', rule_profile: url.searchParams.get('rule_profile'), signal_scope: url.searchParams.get('signal_scope')};
     } else if (url.pathname === '/api/drawings' && request.method() === 'GET') json = {code: url.searchParams.get('code'), drawings: []};   // 本脚本不画线，只放行读取
+    else if (url.pathname === '/api/market-volume') json = {mode: 'demo', available: false, indices: {}};   // 本脚本不测大盘量能，只放行读取
     else if (url.pathname === '/api/search') json = [{code:'sh000001',name:'新增自选'}];
     else if (url.pathname === '/api/views') {
       if (request.method() === 'POST') {

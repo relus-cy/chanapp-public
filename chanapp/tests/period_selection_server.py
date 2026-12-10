@@ -66,6 +66,9 @@ clock = Clock(at("2026-09-26", 20).timestamp())
 worker = None
 main.engine_feed = None
 main.engine_search = None
+main.engine_market_volume = type("_OfflineMarketVolume", (), {
+    "get_market_volume": staticmethod(lambda force=False: {"mode": "real", "available": False, "indices": {}}),
+})()
 
 def start(watchlist_fn):
     global worker
