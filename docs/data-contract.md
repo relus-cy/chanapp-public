@@ -121,6 +121,7 @@
 
   以上 409 都不调用模型。
 - `GET /api/quotes?code=`：报价表，`{data_version, quotes: {code: 行}}`，覆盖自选各项，另加不在自选里的当前代码 `code`；全部代码同一次读取。行为 `{name, price, pct, limit_up, price_time, price_label, stale, price_unavailable}`，两个市场都只由 K 线事实派生（门面 `quote`）；标的没有事实时价格为空、`price_unavailable` 为真；读取失败返回 502。页面在图表不刷新的时段用它。`GET /api/quote?code=` 返回单个代码的同结构行，保留兼容，页面不用。
+- `GET /api/market-volume`：`?force=1` 可选。A 股大盘（沪深两市）与核心宽基（上证50、沪深300、科创50、中证1000、中证2000、创业板指）实时量能与 1 分钟分时对比序列（显示层，不经 K 线事实库，金额单位亿元）。demo 返回 `{mode: "demo", available: false, indices: {}}` 且不访问外网；真实模式下服务端按 8 秒快照 TTL、60 秒当日分时 TTL、按日历史基线缓存，主源失败自动切换备源（整套同源对比，不混用跨源历史）。
 - `GET /api/status`：`{mode, enabled, checked_at, datasets, probes, budget, upstream, calendar_export}`。`mode` 为 `demo` 或 `real`；`enabled` 为真表示采集器在运行；`datasets` 逐项给出 `last_commit_at`、`stale`、`stale_judged`（为 false 时表示当前时段采集器不判 stale，`stale` 恒为 false）、`open_gaps`、`known_gaps`（重试 5 次后不再自动补取的缺口；所用来源的契约版本变化后，启动时重开一轮）、`pending_review`。`upstream` 列出因不可自愈失败而停发请求的来源，每项 `{source, markets, vendor_code, vendor_message, since, next_probe_at}`：`vendor_code` 与 `vendor_message` 是供应商自己的错误码与原话（已脱敏；凭据未设置时错误码为 `未设置`），`markets` 是当前由该来源供数的市场，`since` 是开始停发的时间，`next_probe_at` 是最早允许探测的时间（探测随下一轮调度发出，所以可能已过去）；没有停发时为空数组，demo 恒为空。
 - `GET/PUT /api/periods`：展示周期勾选，见 [展示周期与分析](periods-and-analysis.md)。
 - 画线：按标的逐条保存，内容由页面定义，服务端只校验后原样存取；提醒线的 `alert` 例外，服务端要读它换算价位。路径见 [配置 · 实例目录与数据路径](configuration.md#实例目录与数据路径)，新建文件权限 0600；demo 同样可读写。

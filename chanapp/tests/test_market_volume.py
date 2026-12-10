@@ -1,0 +1,204 @@
+"""大盘与宽基实时量能模块与 /api/market-volume 单元测试（离线 mock，不访问外网）。"""
+from __future__ import annotations
+
+import json
+import unittest
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from chanapp.api import main as api_main
+from chanapp.engine import market_volume as mv
+
+
+def _em_snap_payload(ts: int = 1796873400):
+    rows = []
+    for key, secid, _, name, _ in mv.INDEX_SPECS:
+        code6 = secid.split(".", 1)[1]
+        base = 3000.0 if key == "sh000001" else 1000.0
+        rows.append({
+            "f2": base * 1.01,
+            "f3": 1.0,
+            "f6": 500e8 if key in ("sh000001", "sz399001") else 100e8,
+            "f12": code6,
+            "f14": name,
+            "f18": base,
+            "f124": ts,
+        })
+    return {"data": {"diff": rows}}
+
+
+def _em_trends_payload(secid: str, ndays: int):
+    # 2026-12-09 完整前一日（简化构造若干分钟）+ 2026-12-10 开盘 10 分钟
+    trends = []
+    if ndays > 1:
+        for slot in mv.SLOTS:
+            trends.append(f"2026-12-09 {slot},1000.00,1000000000.00")
+    for idx in range(10):
+        slot = mv.SLOTS[idx]
+        # 每分钟 40 亿（两市各 400 亿；宽基 8 亿 → 10 分钟 80 亿），快照 500/100 亿时会补到末根
+        amt = 40e8 if secid in ("1.000001", "0.399001") else 8e8
+        trends.append(f"2026-12-10 {slot},{1000 + idx:.2f},{amt:.2f}")
+    return {"data": {"trends": trends}}
+
+
+def _tc_qt_text():
+    lines = []
+    for key, _, tc_code, name, _ in mv.INDEX_SPECS:
+        if not tc_code:
+            continue
+        fields = [""] * 50
+        fields[1] = name
+        fields[2] = tc_code[2:]
+        fields[3] = "3650.00" if key == "sh000001" else "1050.00"
+        fields[4] = "3600.00" if key == "sh000001" else "1000.00"
+        fields[30] = "20261210093900"
+        fields[32] = "1.39"
+        fields[37] = "4200000" if key in ("sh000001", "sz399001") else "900000"  # 万元
+        lines.append(f'v_{tc_code}="' + "~".join(fields) + '";')
+    return "\n".join(lines)
+
+
+def _tc_fdays_text(code: str):
+    # 包含 13:00 午盘占位行以验证正确跳过，且为累计成交额（元）
+    y_rows = []
+    cum = 0.0
+    for slot in mv.SLOTS:
+        cum += 10e8
+        y_rows.append(f"{slot.replace(':', '')} 1000.00 10000 {cum:.2f}")
+        if slot == "11:30":
+            y_rows.append(f"1300 1000.00 10000 {cum:.2f}")  # 重复午盘锚点
+    t_rows = []
+    cum_t = 0.0
+    step = 40e8 if code in ("sh000001", "sz399001") else 8e8
+    for idx in range(10):
+        cum_t += step
+        t_rows.append(f"{mv.SLOTS[idx].replace(':', '')} {1000 + idx:.2f} 10000 {cum_t:.2f}")
+    return json.dumps({
+        "code": 0,
+        "data": {
+            code: {
+                "data": [
+                    {"date": "20261210", "data": t_rows},
+                    {"date": "20261209", "data": y_rows},
+                ]
+            }
+        },
+    })
+
+
+class MarketVolumeEngineTests(unittest.TestCase):
+    def setUp(self):
+        mv._reset_state()
+
+    def tearDown(self):
+        mv._reset_state()
+
+    def test_primary_eastmoney_fetches_all_8_indices_and_caches_snapshot(self):
+        calls = {"ulist": 0, "trends": 0}
+
+        def fake_em_get(url, params):
+            if "ulist" in url:
+                calls["ulist"] += 1
+                # 2026-12-10 09:39:00 Asia/Shanghai
+                return _em_snap_payload(ts=1796866740)
+            calls["trends"] += 1
+            return _em_trends_payload(params["secid"], int(params["ndays"]))
+
+        with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get):
+            first = mv.get_market_volume()
+            second = mv.get_market_volume()
+
+        self.assertEqual(first["source"], "eastmoney")
+        self.assertFalse(first["degraded"])
+        self.assertFalse(first["stale"])
+        self.assertEqual(first["trade_date"], "2026-12-10")
+        self.assertEqual(calls["ulist"], 1)
+        self.assertEqual(calls["trends"], 8)
+        self.assertIs(first, second, "8 秒 TTL 内二次调用应直接命中内存快照")
+
+        # 全部 8 个指数（含中证2000）均可用，且快照额与今日分钟之和守恒
+        for key, _, _, _, _ in mv.INDEX_SPECS:
+            item = first["indices"][key]
+            self.assertTrue(item["available"], f"{key} should be available on eastmoney")
+            self.assertAlmostEqual(sum(item["ta"]), item["snap_amt"], places=1)
+            self.assertEqual(len(item["ya"]), len(mv.SLOTS))
+            self.assertEqual(len(item["ma"]), len(mv.SLOTS))
+
+    def test_fallback_to_tencent_degrades_only_csi2000_and_skips_1300(self):
+        def fake_tc_get(url, *, encoding="utf-8"):
+            if "qt.gtimg.cn" in url:
+                return _tc_qt_text()
+            code = url.split("code=")[1]
+            return _tc_fdays_text(code)
+
+        with mock.patch.object(mv, "_em_get_json", side_effect=RuntimeError("eastmoney reset")), \
+             mock.patch.object(mv, "_tc_get_text", side_effect=fake_tc_get):
+            res = mv.get_market_volume()
+
+        self.assertEqual(res["source"], "tencent")
+        self.assertTrue(res["degraded"])
+        self.assertFalse(res["stale"])
+        self.assertFalse(res["indices"]["csi932000"]["available"], "腾讯备源下中证2000应标记不可用")
+        for key, _, tc_code, _, _ in mv.INDEX_SPECS:
+            if tc_code:
+                item = res["indices"][key]
+                self.assertTrue(item["available"])
+                self.assertEqual(len(item["ya"]), len(mv.SLOTS), "跳过 13:00 占位后严格为 241 槽位")
+                self.assertAlmostEqual(sum(item["ya"]), 2410.0, places=1)
+                self.assertAlmostEqual(sum(item["ta"]), item["snap_amt"], places=1)
+
+    def test_both_sources_fail_returns_stale_cache_when_available(self):
+        def fake_em_get(url, params):
+            if "ulist" in url:
+                return _em_snap_payload(ts=1796866740)
+            return _em_trends_payload(params["secid"], int(params["ndays"]))
+
+        with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get):
+            ok = mv.get_market_volume()
+            self.assertFalse(ok["stale"])
+
+        with mock.patch.object(mv, "_em_get_json", side_effect=RuntimeError("em down")), \
+             mock.patch.object(mv, "_tc_get_text", side_effect=RuntimeError("tc down")):
+            stale = mv.get_market_volume(force=True)
+        self.assertTrue(stale["stale"])
+        self.assertTrue(stale["degraded"])
+        self.assertEqual(stale["trade_date"], ok["trade_date"])
+
+    def test_cold_start_all_fail_raises(self):
+        with mock.patch.object(mv, "_em_get_json", side_effect=RuntimeError("em down")), \
+             mock.patch.object(mv, "_tc_get_text", side_effect=RuntimeError("tc down")):
+            with self.assertRaises(RuntimeError):
+                mv.get_market_volume()
+
+
+class MarketVolumeApiTests(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(api_main.app)
+
+    def test_demo_mode_never_calls_upstream(self):
+        with mock.patch.object(api_main.engine_data, "is_demo", return_value=True), \
+             mock.patch.object(api_main.engine_market_volume, "get_market_volume",
+                               side_effect=AssertionError("demo 模式不得访问上游")):
+            r = self.client.get("/api/market-volume")
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["mode"], "demo")
+        self.assertFalse(body["available"])
+
+    def test_real_mode_returns_payload_and_502_on_failure(self):
+        sample = {"mode": "real", "available": True, "source": "eastmoney", "indices": {}}
+        with mock.patch.object(api_main.engine_data, "is_demo", return_value=False), \
+             mock.patch.object(api_main.engine_market_volume, "get_market_volume", return_value=sample):
+            r = self.client.get("/api/market-volume")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["source"], "eastmoney")
+
+        with mock.patch.object(api_main.engine_data, "is_demo", return_value=False), \
+             mock.patch.object(api_main.engine_market_volume, "get_market_volume", side_effect=RuntimeError("fail")):
+            r2 = self.client.get("/api/market-volume")
+        self.assertEqual(r2.status_code, 502)
+
+
+if __name__ == "__main__":
+    unittest.main()

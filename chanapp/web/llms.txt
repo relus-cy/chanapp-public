@@ -112,6 +112,7 @@ chanapp 是一个缠论分析 Web 应用。本文说明它的 HTTP 接口有哪�
 - `GET /api/search`：`?q=`，代码或名称联想 `[{code, name, type}]`。
 - `GET /api/views`：最近查看过的标的 `{recent: [{code, name, freq, adjust, first_viewed_at, last_viewed_at, views, watched}]}`。
 - `GET /api/f10`：`?code=`，基本面与资金流 `{f10, flow, industry_pct, degraded, fetch_time, data_version, meta}`。金额一律为该市场原币（A 股人民币元，港股港元）。`f10` 含价格、成交额、内外盘、量比、市值、市盈率 TTM、市净率、换手率与振幅（百分数）、涨跌停价、行业、概念；内外盘按来源原样给出、单位未统一，只适合比较两者大小，可能为 null。`flow` 为主力、超大单、大单、中单、小单净流入，取不到时为空，此时 `meta.flow_note` 为「资金流暂不可用」；`industry_pct` 为所属板块涨跌幅（百分数）。`degraded` 为真表示本次返回的是过期缓存。
+- `GET /api/market-volume`：`?force=1` 可选（默认 false）。A 股大盘（上证指数 + 深证成指）与核心宽基（上证50、沪深300、科创50、中证1000、中证2000、创业板指）实时成交额与 1 分钟分时对比序列 `{mode, available, source, source_label, degraded, stale, trade_date, updated_at, current_slot, minute_idx, hist_days, indices}`，金额单位均为亿元。`indices.<key>` 含 `ta`（当日逐分钟成交额）、`tp`（当日逐分钟点位）、`ya`（昨日 241 分钟成交额）、`ma`（近数日同分钟成交额中位数）、`af`（历史日均全天成交额）。demo 模式返回 `{mode: "demo", available: false, indices: {}}`，不访问外网；备源降级时 `degraded` 为真（中证2000 标 `available: false`）。
 - `GET /api/analysis`：`?code=&freq=&adjust=&rule_profile=&signal_scope=&tokens=`，由大模型对缠论结构做多周期「完全分类」，返回 `{status, current_state, scenarios, ...}`。**未命中缓存时会调用模型并产生费用**；`tokens` 取 `/api/chart` 的 `meta.analysis_tokens`（URL 编码的 JSON），不符返回 409。demo 返回 `status: "disabled"`，没有配置模型返回 `unconfigured`。只读结构数据的读取方一般不需要调用它。
 
 ## 写入接口（页面使用，读取方通常不要调用）

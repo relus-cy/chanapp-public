@@ -94,6 +94,7 @@ from chanapp.engine import data as engine_data  # noqa: E402
 from chanapp.engine import data_identity  # noqa: E402
 from chanapp.engine import display_feed as engine_feed  # noqa: E402
 from chanapp.engine import instance_paths, period_preferences  # noqa: E402
+from chanapp.engine import market_volume as engine_market_volume  # noqa: E402
 from chanapp.engine import search as engine_search  # noqa: E402
 from chanapp.engine import session as engine_session  # noqa: E402
 
@@ -689,6 +690,19 @@ def api_f10(code: str = Query(..., pattern="^(sh|sz|hk)\\d+$")):
             "f10": r["f10"], "flow": r["flow"], "industry_pct": r["industry_pct"],
             "degraded": r["degraded"],
             "fetch_time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["ts"])) if r["ts"] else None}
+
+
+@app.get("/api/market-volume")
+def api_market_volume(force: bool = Query(False)):
+    """A 股大盘与核心宽基实时量能快照及 1 分钟对比序列（显示层，不经 K 线事实库）。"""
+    if engine_data.is_demo():
+        return JSONResponse({"mode": "demo", "available": False, "indices": {}},
+                            headers={"Cache-Control": "no-store"})
+    try:
+        body = engine_market_volume.get_market_volume(force=force)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail="大盘量能暂不可用") from e
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 
 # ---------- AI 完全分类 ----------

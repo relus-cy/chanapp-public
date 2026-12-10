@@ -503,6 +503,9 @@
   // 用户显式打开一个代码（搜索选中、最近查看、自选行）：切图并记一次查看。
   // 自动刷新、整窗重载、周期/复权切换都走 load()，不经这里，不记查看。
   function openCode(code, name) {
+    if (typeof ChanMarketVolume !== 'undefined' && ChanMarketVolume && ChanMarketVolume.currentView() !== 'stock') {
+      ChanMarketVolume.setView('stock');
+    }
     state.code = code;
     rememberRecent(code, name);
     renderWatchlist();
@@ -3208,6 +3211,9 @@
         clearTimeout(timer);
         sessionReq = null;
         renderStatus();  // 交易时段点/分钟级状态保鲜
+        if (typeof ChanMarketVolume !== 'undefined' && ChanMarketVolume) {
+          ChanMarketVolume.onSession({ demo: sessionDemo, cnOpen: sessionOpen.cn });
+        }
       });
     return sessionReq;
   }
@@ -3424,6 +3430,7 @@
   el('refetchBtn').addEventListener('click', function () { refetchCurrent(); });
   el('themeBtn').addEventListener('click', function () {
     applyTheme(theme === 'light' ? 'dark' : 'light');
+    if (typeof ChanMarketVolume !== 'undefined' && ChanMarketVolume) ChanMarketVolume.redraw();
   });
   function syncRuleControl() {
     Array.prototype.forEach.call(el('ruleProfile').querySelectorAll('button'), function (b) {
@@ -4106,6 +4113,19 @@
 
   // ---------- 启动 ----------
 
+  if (typeof ChanMarketVolume !== 'undefined' && ChanMarketVolume) {
+    ChanMarketVolume.init({
+      openCode: openCode,
+      onReturnStock: function () {
+        if (charts && charts.main) {
+          try {
+            var c = el('chart');
+            if (c && c.clientWidth > 0 && c.clientHeight > 0) charts.main.resize(c.clientWidth, c.clientHeight);
+          } catch (_) {}
+        }
+      },
+    });
+  }
   renderTabs();
   renderStatus();
   refreshSession();
