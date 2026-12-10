@@ -254,6 +254,23 @@
     return { trade_date: tradeDate || '', read_ids: Array.from(seen) };
   }
 
+  function chartLegendItems(chartMode, base, histN) {
+    var n = histN || 4;
+    if (chartMode === 'min') {
+      return [
+        { cls: 'mv-lg-bar', label: '今日每分钟' },
+        { cls: 'mv-lg-bar surge', label: '短时放量窗口' },
+        { cls: 'mv-lg-line dash', label: base === 'yday' ? '昨日同期' : ('近' + n + '日中位') },
+      ];
+    }
+    return [
+      { cls: 'mv-lg-line', label: '今日累计' },
+      { cls: 'mv-lg-line dash', label: '昨日同期' },
+      { cls: 'mv-lg-line med', label: '近' + n + '日中位' },
+      { cls: 'mv-lg-dot', label: '短时放量触发点' },
+    ];
+  }
+
   var core = {
     SLOTS: SLOTS,
     ORDER: ORDER,
@@ -265,6 +282,7 @@
     normalizeReadState: normalizeReadState,
     unreadEvents: unreadEvents,
     markEventsRead: markEventsRead,
+    chartLegendItems: chartLegendItems,
     fmtYi: fmtYi,
     fmtYi1: fmtYi1,
     fmtSign: fmtSign,
@@ -638,7 +656,7 @@
       }).join('');
     }
 
-    // Chart title
+    // Chart title & dynamic legend
     var curMap = withComposite(data);
     var curObj = curMap[st.selectedKey] || curMap.two;
     el('mvChartTitle').textContent = curObj.name + ' · ' + (st.chartMode === 'cum' ? '累计量能对比' : '逐分钟成交额');
@@ -646,6 +664,12 @@
     el('mvChartSub').textContent = st.selectedKey === 'two'
       ? '沪深两市合计 · 点击下方宽基行可切图'
       : (curObj.secid + ' · 较' + baseName + ' ' + fmtSign(metrics[st.selectedKey].deltaPct, '%', 1));
+    var lgEl = el('mvChartLegend');
+    if (lgEl) {
+      lgEl.innerHTML = chartLegendItems(st.chartMode, st.base, histN).map(function (it) {
+        return '<span class="mv-lg-item"><span class="' + it.cls + '"></span>' + esc(it.label) + '</span>';
+      }).join('');
+    }
 
     drawChart(events);
   }
@@ -700,10 +724,15 @@
       }
     }
 
+    var baseSeries = st.base === 'yday' ? ydaySeries : medSeries;
     var maxVal = 1;
     todaySeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
-    ydaySeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
-    medSeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
+    if (isCum) {
+      ydaySeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
+      medSeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
+    } else {
+      baseSeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
+    }
     maxVal *= 1.08;
 
     var xOf = function (idx) { return pad.left + (idx / (totalSlots - 1)) * pw; };
@@ -753,7 +782,7 @@
       ctx.save();
       ctx.beginPath();
       for (var k = 0; k <= m; k++) k === 0 ? ctx.moveTo(xOf(k), yOf(todaySeries[k])) : ctx.lineTo(xOf(k), yOf(todaySeries[k]));
-      for (var r = m; r >= 0; r--) ctx.lineTo(xOf(r), yOf(ydaySeries[r]));
+      for (var r = m; r >= 0; r--) ctx.lineTo(xOf(r), yOf(baseSeries[r]));
       ctx.closePath();
       ctx.fillStyle = cGoldSoft;
       ctx.globalAlpha = 0.55;
@@ -800,7 +829,7 @@
       ctx.lineWidth = 1.25;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ydaySeries.forEach(function (v, idx) { idx === 0 ? ctx.moveTo(xOf(idx), yOf(v)) : ctx.lineTo(xOf(idx), yOf(v)); });
+      baseSeries.forEach(function (v, idx) { idx === 0 ? ctx.moveTo(xOf(idx), yOf(v)) : ctx.lineTo(xOf(idx), yOf(v)); });
       ctx.stroke();
       ctx.restore();
     }
@@ -816,7 +845,8 @@
       ctx.restore();
     }
 
-    canvas._meta = { pad: pad, pw: pw, ph: ph, totalSlots: totalSlots, todaySeries: todaySeries, ydaySeries: ydaySeries, medSeries: medSeries, m: m, isCum: isCum, name: o.name };
+    var histN = (st.data.hist_days && st.data.hist_days.length) || 4;
+    canvas._meta = { pad: pad, pw: pw, ph: ph, totalSlots: totalSlots, todaySeries: todaySeries, ydaySeries: ydaySeries, medSeries: medSeries, m: m, isCum: isCum, base: st.base, histN: histN, name: o.name };
   }
 
   function wireEvents() {
@@ -974,14 +1004,16 @@
         var tVal = hasToday ? meta.todaySeries[idx] : null;
         var yVal = meta.ydaySeries[idx];
         var mVal = meta.medSeries[idx];
-        var diff = hasToday ? (tVal - yVal) : null;
-        var dpct = (hasToday && yVal > 0) ? (tVal / yVal - 1) * 100 : null;
+        var refVal = meta.base === 'yday' ? yVal : mVal;
+        var refLbl = meta.base === 'yday' ? '较昨日差' : ('较近' + (meta.histN || 4) + '日中位');
+        var diff = hasToday ? (tVal - refVal) : null;
+        var dpct = (hasToday && refVal > 0) ? (tVal / refVal - 1) * 100 : null;
         tip.innerHTML =
           '<div class="mv-ct-t">' + esc(SLOTS[idx]) + ' · ' + esc(meta.name) + '</div>' +
           (hasToday ? '<div class="mv-ct-r"><span>今日' + (meta.isCum ? '累计' : '单分') + '</span><b>' + esc(fmtYi1(tVal)) + '亿</b></div>' : '') +
           '<div class="mv-ct-r"><span>昨日同期</span><b>' + esc(fmtYi1(yVal)) + '亿</b></div>' +
-          '<div class="mv-ct-r"><span>历史中位</span><b>' + esc(fmtYi1(mVal)) + '亿</b></div>' +
-          (hasToday ? '<div class="mv-ct-r"><span>较昨日差</span><b class="' + (diff >= 0 ? 'gold' : 'dim') + '">' + esc(fmtSign(diff, '亿', 1)) + ' (' + esc(fmtSign(dpct, '%', 1)) + ')</b></div>' : '');
+          '<div class="mv-ct-r"><span>近' + (meta.histN || 4) + '日中位</span><b>' + esc(fmtYi1(mVal)) + '亿</b></div>' +
+          (hasToday ? '<div class="mv-ct-r"><span>' + esc(refLbl) + '</span><b class="' + (diff >= 0 ? 'gold' : 'dim') + '">' + esc(fmtSign(diff, '亿', 1)) + ' (' + esc(fmtSign(dpct, '%', 1)) + ')</b></div>' : '');
         var tx = (x > rect.width * 0.62) ? (x - 210) : (x + 14);
         tip.style.left = Math.max(8, tx) + 'px';
         tip.style.top = '18px';

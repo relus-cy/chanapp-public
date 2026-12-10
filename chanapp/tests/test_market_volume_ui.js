@@ -96,10 +96,25 @@ const dTc = makeSampleData({ source: 'tencent' });
 assert.equal(mv.computeMetrics(dTc, 'csi932000', 'yday').available, false);
 assert.equal(mv.computeMetrics(dTc, 'two', 'yday').available, true);
 
-// 4. HTML 结构与夜间主题滚动条契约
-for (const id of ['sbNav', 'navStock', 'navMarket', 'navSurgeCount', 'mvHeader', 'marketView', 'mvMarkReadBtn', 'ftMarketTicker', 'metaBar']) {
+// 4. 动态图例随图表模式与对比基准切换
+const lgCum = mv.chartLegendItems('cum', 'yday', 4);
+assert.deepEqual(lgCum.map(x => x.label), ['今日累计', '昨日同期', '近4日中位', '短时放量触发点']);
+const lgMinYday = mv.chartLegendItems('min', 'yday', 4);
+assert.deepEqual(lgMinYday.map(x => x.label), ['今日每分钟', '短时放量窗口', '昨日同期']);
+assert.equal(lgMinYday[0].cls, 'mv-lg-bar');
+assert.equal(lgMinYday[1].cls, 'mv-lg-bar surge');
+const lgMinMed = mv.chartLegendItems('min', 'med4', 4);
+assert.deepEqual(lgMinMed.map(x => x.label), ['今日每分钟', '短时放量窗口', '近4日中位']);
+
+// 5. HTML 结构、控件归属与夜间主题滚动条契约
+for (const id of ['sbNav', 'navStock', 'navMarket', 'navSurgeCount', 'mvHeader', 'marketView', 'mvChartPanel', 'mvChartModeSeg', 'mvChartLegend', 'mvResetTwoBtn', 'mvMarkReadBtn', 'ftMarketTicker', 'metaBar']) {
   assert.match(html, new RegExp('id="' + id + '"'), 'index.html 必须包含 #' + id);
 }
+const headerBlock = html.slice(html.indexOf('id="mvHeader"'), html.indexOf('id="themeBtn"'));
+assert.ok(!headerBlock.includes('id="mvChartModeSeg"'), '累计/逐分钟切换应放在图表卡片内而非顶栏');
+const chartBlock = html.slice(html.indexOf('id="mvChartPanel"'), html.indexOf('id="mvStylePanel"'));
+assert.ok(chartBlock.includes('id="mvChartModeSeg"'), '累计/逐分钟切换必须位于图表卡片内');
+assert.match(html, /\.soft-btn\[hidden\]\s*\{\s*display:\s*none;\s*\}/, 'hidden 的 .soft-btn（如回到沪深两市）必须真正隐藏');
 assert.match(html, /color-scheme:\s*dark/, '夜间主题必须声明 color-scheme: dark');
 assert.match(html, /<script src="\/market_volume\.js"><\/script>/, 'index.html 必须引入 market_volume.js');
 
