@@ -348,3 +348,32 @@ test('donchian toggle shows the pinned sample channel and rule-state card, ignor
   expect(await dcLines()).toBe(0);
   await expect.poll(dcInk).toBe(0);
 });
+
+test('right rail collapses into the icon strip, switches tabs, persists across reload, and keeps quote in header', async ({ app, browser }) => {
+  await openChart({ app, browser }, '/?code=sz300308&freq=day');
+  await expect(browser.locator('header #quoteSec')).toBeVisible();
+  await expect(browser.locator('#railStrip')).toBeVisible();
+  await expect(browser.locator('#rail')).toBeVisible();
+  const chartWideBefore = await browser.evaluate(() => document.getElementById('chart').getBoundingClientRect().width);
+
+  // Switch to AI tab via the icon strip: F10 hides, AI panel stays visible.
+  await browser.locator('#railStrip [data-rail-strip="ai"]').tap();
+  await expect(browser.locator('#rail')).toHaveAttribute('data-tab', 'ai');
+  await expect(browser.locator('#f10Sec')).toBeHidden();
+  await expect(browser.locator('#aiSec')).toBeVisible();
+
+  // Clicking the active icon collapses the rail and gives its width back to the chart; header quote stays visible.
+  await browser.locator('#railStrip [data-rail-strip="ai"]').tap();
+  await expect(browser.locator('#rail')).toBeHidden();
+  await expect(browser.locator('header #quoteSec')).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => document.getElementById('chart').getBoundingClientRect().width))
+    .toBeGreaterThan(chartWideBefore + 200);
+
+  // Collapsed state survives reload; clicking another icon re-opens to that tab.
+  await chartAction(browser, () => browser.reload(), /\/api\/chart\?.*freq=day&/);
+  await expect(browser.locator('#rail')).toBeHidden();
+  await browser.locator('#railStrip [data-rail-strip="info"]').tap();
+  await expect(browser.locator('#rail')).toBeVisible();
+  await expect(browser.locator('#rail')).toHaveAttribute('data-tab', 'info');
+  await expect(browser.locator('#f10Sec')).toBeVisible();
+});

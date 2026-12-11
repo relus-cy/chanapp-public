@@ -128,4 +128,12 @@ const labels = list => list.map(b => b.time);
   assert.strictEqual(d.rescale(Object.assign({}, body, { adjust: 'raw', ref: null }), day, 'day'), null);
 }
 
+// 9. 文字标注字段：readBody 保留字符串 text，忽略非字符串 text
+{
+  const raw = { v: 1, kind: 'text', adjust: 'qfq', anchors: [{ freq: 'day', dt: '2026-10-15', price: 10 }], style: {}, ref: null, text: '关键压力位' };
+  assert.strictEqual(d.readBody(raw).text, '关键压力位');
+  const bad = Object.assign({}, raw, { text: 123 });
+  assert.strictEqual(d.readBody(bad).text, undefined);
+}
+
 console.log('drawings mapping checks passed');

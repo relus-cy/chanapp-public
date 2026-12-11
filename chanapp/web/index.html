@@ -152,6 +152,22 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   #center.period-empty #subWrap, #rail.period-empty #railScroll, #rail.period-empty #cardsDock { visibility: hidden; }
 
   #status { min-width: 0; overflow: hidden; white-space: nowrap; margin-left: auto; color: var(--dim); font-size: 12px; font-family: var(--mono); }
+  /* 顶栏报价抬头（原在右栏顶部）：收起右栏时照样一目了然；与顶栏控件严格等高（--ctl-h） */
+  #quoteSec {
+    display: inline-flex; align-items: center; height: var(--ctl-h); flex-shrink: 0; max-width: 310px;
+    padding: 0 12px 0 0; border-right: 1px solid var(--line);
+  }
+  #quoteSec .f10-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
+  #quoteSec .f10-id { display: inline-flex; align-items: baseline; min-width: 0; overflow: hidden; }
+  #quoteSec .nm { font-size: 14px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+  #quoteSec .cd { color: var(--faint); font-family: var(--mono); font-size: 11px; margin-left: 5px; flex-shrink: 0; }
+  #quoteSec .f10-num { display: inline-flex; align-items: baseline; gap: 5px; flex-shrink: 0; }
+  #quoteSec .px { font-family: var(--mono); font-size: 15px; font-weight: 600; }
+  #quoteSec .px.stale { opacity: .55; }
+  #quoteSec .chg { font-family: var(--mono); font-size: 11px; }
+  #quoteSec .up { color: var(--up); }
+  #quoteSec .down { color: var(--down); }
+  #quoteSec .flat { color: var(--dim); }
   /* 页头文字钮（加入自选 / 重拉）：与主题钮同高同描边 */
   .hd-btn {
     height: var(--ctl-h); padding: 0 10px; flex-shrink: 0; background: transparent; cursor: pointer;
@@ -503,13 +519,33 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   .rule-line > span { font-size: 11px; color: var(--dim); }
   .rule-option, .seg { height: var(--ctl-h-sm); }
   .rule-option button { padding: 0 10px; font-size: 11px; }
-  /* 画线（看齐长桥桌面端）：主图上方一行横排工具栏，由「画线」按钮开合；工具按组收进下拉菜单，组按钮显示该组最近用的工具。
-     选中一条画线后，紧挨着它浮出一条小样式条（可拖动），颜色、线宽、线型、填充都在它的弹出面板里。窄窗只显示画线，不提供工具。 */
+  /* 画线（参考富途牛牛桌面端）：主图上方单行横排工具栏，左侧指针+分组工具，右侧连续画线/磁吸/显隐/锁定/清空/撤销重做。
+     选中一条画线后，紧挨着它浮出小样式条（可拖动）；双击或放置文字类标注时弹出内联文字框。窄窗只显示画线，不提供工具。 */
   .draw-bar {
-    position: relative; z-index: 9; flex: 0 0 32px; height: 32px; display: flex; align-items: center; gap: 2px;
-    padding: 0 6px; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    position: relative; z-index: 9; flex: 0 0 34px; height: 34px; display: flex; align-items: center; gap: 2px;
+    padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
   }
-  .draw-bar[hidden], .draw-bar [hidden], .draw-style[hidden], .draw-style [hidden], .draw-note[hidden] { display: none !important; }  /* 作者 display 会盖过 UA [hidden] */
+  .draw-bar[hidden], .draw-bar [hidden], .draw-style[hidden], .draw-style [hidden], .draw-note[hidden], .draw-text-pop[hidden] { display: none !important; }  /* 作者 display 会盖过 UA [hidden] */
+  .draw-spacer { flex: 1 1 8px; min-width: 6px; }
+  .draw-bar button:disabled { opacity: .35; cursor: default; background: transparent; pointer-events: none; }
+  .draw-text-pop {
+    position: absolute; z-index: 22; left: 0; top: 0; display: flex; flex-direction: column; gap: 6px;
+    width: 268px; padding: 8px; background: var(--material-solid); border: 1px solid var(--line2);
+    border-radius: var(--radius-m); box-shadow: var(--shadow-float);
+  }
+  .draw-text-pop textarea {
+    width: 100%; min-height: 54px; max-height: 140px; resize: vertical; padding: 6px 8px;
+    font: 12px/1.45 inherit; color: var(--fg); background: var(--bg);
+    border: 1px solid var(--line2); border-radius: var(--radius-s); outline: none;
+  }
+  .draw-text-pop textarea:focus { border-color: var(--gold-dim); box-shadow: 0 0 0 2px var(--focus-halo); }
+  .draw-text-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--faint); white-space: nowrap; }
+  .draw-text-btns { display: flex; gap: 6px; flex-shrink: 0; }
+  .draw-text-btns button {
+    height: 24px; padding: 0 10px; border-radius: var(--radius-xs); border: 1px solid var(--line2);
+    background: transparent; color: var(--dim); font-size: 11px; cursor: pointer; white-space: nowrap;
+  }
+  .draw-text-btns button.primary { background: var(--gold); border-color: var(--gold); color: var(--panel); }
   #drawToggle[aria-pressed="true"] { color: var(--gold); }
   /* 画线按钮的悬停提示：自绘而不用原生 title，悬停 0.3 秒出现、在相邻按钮间移动时立即切换（看齐长桥） */
   .draw-tip {
@@ -645,7 +681,7 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   #maSetBtn svg { width: 12px; height: 12px; }
   /* 均线栏下方只有副图，矮窗口放不下 10 行：向上弹出，压在主图上 */
   #maPop {
-    position: absolute; bottom: calc(100% + 6px); left: -1px; z-index: 30; width: 256px; max-width: calc(100vw - 24px);
+    position: absolute; bottom: calc(100% + 6px); left: -1px; z-index: 30; width: 296px; max-width: calc(100vw - 24px);
     max-height: 560px; overflow-y: auto;   /* app.js 按设置钮上方空间收紧 */
     display: flex; flex-direction: column; gap: 2px; padding: 6px; overscroll-behavior: contain;
   }
@@ -664,14 +700,62 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
     flex: none; width: 54px; height: 22px; padding: 0 2px; font: 11px var(--mono); color: var(--fg);
     background: var(--panel); border: 1px solid var(--line2); border-radius: var(--radius-xs);
   }
-  #maPop .ma-picker { display: flex; flex-direction: column; gap: 8px; margin: 2px 6px 6px; padding: 8px; background: var(--raise); border-radius: var(--radius-m); }
-  #maPop .ma-picker .ds-swatches { grid-template-columns: repeat(10, 1fr); }
-  #maPop .ma-picker .ds-swatches button { width: 100%; height: 18px; }
-  #maPop .ma-picker .ma-auto {
-    height: 22px; padding: 0 8px; border: 1px solid var(--line2); border-radius: var(--radius-xs); background: transparent;
-    color: var(--dim); font-size: 11px; cursor: pointer;
+  #maPop .ma-picker {
+    display: flex; flex-direction: column; gap: 8px; margin: 4px 4px 6px; padding: 10px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m);
+    box-shadow: var(--shadow-raise);
   }
-  #maPop .ma-picker .ds-hex { gap: 6px; }
+  #maPop .ma-pal-top, #maPop .ma-pal-grid {
+    display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px;
+  }
+  #maPop .ma-pal-top button, #maPop .ma-pal-grid button {
+    width: 100%; aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 4px; cursor: pointer;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.09);
+    transition: transform var(--dur-fast) var(--ease);
+  }
+  :root[data-theme="dark"] #maPop .ma-pal-top button,
+  :root[data-theme="dark"] #maPop .ma-pal-grid button { box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+  @media (hover:hover) {
+    #maPop .ma-pal-top button:hover, #maPop .ma-pal-grid button:hover { transform: scale(1.1); }
+  }
+  #maPop .ma-pal-top button.active, #maPop .ma-pal-grid button.active {
+    outline: 2px solid var(--fg); outline-offset: 2px; border-radius: 4px; position: relative; z-index: 1;
+  }
+  #maPop .ma-alpha-label { font-size: 11px; color: var(--dim); margin-top: 2px; }
+  #maPop .ma-alpha-row { display: flex; align-items: center; gap: 8px; }
+  #maPop .ma-alpha-track {
+    position: relative; flex: 1; height: 14px; border-radius: 999px; overflow: visible;
+    background-image:
+      linear-gradient(90deg, transparent, var(--ma-pick-color, #ffc400)),
+      conic-gradient(rgba(128,128,128,.22) 90deg, transparent 90deg 180deg, rgba(128,128,128,.22) 180deg 270deg, transparent 270deg);
+    background-size: 100% 100%, 8px 8px;
+    box-shadow: inset 0 0 0 1px var(--line2);
+  }
+  #maPop .ma-alpha-range {
+    position: relative; width: 100%; height: 14px; margin: 0; background: transparent;
+    -webkit-appearance: none; appearance: none; cursor: pointer;
+  }
+  #maPop .ma-alpha-range::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%;
+    background: #ffffff; border: 1.5px solid var(--line2); box-shadow: 0 1px 3px rgba(0,0,0,.25);
+  }
+  #maPop .ma-alpha-range::-moz-range-thumb {
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #ffffff; border: 1.5px solid var(--line2); box-shadow: 0 1px 3px rgba(0,0,0,.25);
+  }
+  #maPop .ma-alpha-val {
+    flex: none; min-width: 48px; height: 24px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center;
+    font: 11px var(--mono); color: var(--fg); background: var(--bg);
+    border: 1px solid var(--line2); border-radius: var(--radius-xs);
+  }
+  #maPop .ma-picker-foot { display: flex; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+  #maPop .ma-picker-foot .ds-hex { flex: 1; min-width: 0; gap: 6px; }
+  #maPop .ma-picker-foot .ds-hex i { width: 18px; height: 18px; border-radius: 4px; }
+  #maPop .ma-picker-foot .ds-hex input { height: 22px; font-size: 11px; padding: 0 6px; }
+  #maPop .ma-picker .ma-auto {
+    flex: none; height: 22px; padding: 0 8px; border: 1px solid var(--line2); border-radius: var(--radius-xs); background: transparent;
+    color: var(--dim); font-size: 11px; cursor: pointer; white-space: nowrap;
+  }
   #maPop .ma-picker .ds-hex input[aria-invalid="true"] { border-color: var(--up); }
   #maPop input[type="number"] {
     width: 56px; height: 22px; padding: 0 6px; font: 11px var(--mono); color: var(--fg);
@@ -742,24 +826,71 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   #subNote { font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #sub { flex: 1; min-height: 0; position: relative; }
 
-  /* ---------- right rail ---------- */
-  #rail { width: 322px; border-left: 1px solid var(--line); background: var(--panel); flex-shrink: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
-  /* 价格卡、F10 摘要与资金流固定在右栏顶部，只有 AI 区滚动；价格卡独立于 F10（F10 慢或失败不挡价格） */
-  #rail > #quoteSec, #rail > #f10Sec, #rail > #flowSec { flex-shrink: 0; }
-  #quoteSec + #f10Sec { padding-top: 0; }
-  #railScroll { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); }
-  .sec { padding: 12px; }
-  .sec + .sec { padding-top: 16px; }
+  /* ---------- right rail + 最右窄图标开关条（参考富途桌面端） ---------- */
+  #rail {
+    width: 272px; border-left: 1px solid var(--line); background: var(--panel);
+    flex-shrink: 0; display: flex; flex-direction: column; overflow: hidden; position: relative;
+  }
+  body.rail-collapsed #rail { display: none; }
+  #railHead {
+    flex: 0 0 34px; height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  #railTabs { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  #railTabs button {
+    height: 24px; padding: 0 7px; border: 0; border-radius: var(--radius-xs); background: transparent;
+    color: var(--dim); font-size: 12px; cursor: pointer; white-space: nowrap;
+    transition: color var(--dur-fast) ease-out, background-color var(--dur-fast) ease-out;
+  }
+  @media (hover:hover) { #railTabs button:hover { color: var(--fg); background: var(--raise); } }
+  #railTabs button.active { color: var(--gold); background: var(--gold-soft); font-weight: 600; }
+  #railClose {
+    flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xs);
+    background: transparent; color: var(--dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    transition: color var(--dur-fast) ease-out, background-color var(--dur-fast) ease-out;
+  }
+  #railClose svg { width: 14px; height: 14px; }
+  @media (hover:hover) { #railClose:hover { color: var(--fg); background: var(--raise); } }
+  /* 整栏统一滚动：F10、资金流、唐奇安、AI 与依据卡按分区或全部顺排，不再顶部钉死互相压扁 */
+  #railScroll { flex: 1; min-height: 0; overflow-y: auto; }
+  #rail[data-tab="info"] #dcSec,
+  #rail[data-tab="info"] #aiSec,
+  #rail[data-tab="info"] #cardsDock { display: none !important; }
+  #rail[data-tab="signals"] #f10Sec,
+  #rail[data-tab="signals"] #flowSec,
+  #rail[data-tab="signals"] #aiSec { display: none !important; }
+  #rail[data-tab="ai"] #f10Sec,
+  #rail[data-tab="ai"] #flowSec,
+  #rail[data-tab="ai"] #dcSec,
+  #rail[data-tab="ai"] #cardsDock { display: none !important; }
+  .sec { padding: 10px 12px; }
+  .sec + .sec { border-top: 1px solid var(--line); }
   .sec > h3, .sec .ai-head h3 { margin: 0 0 6px; font-size: 11px; color: var(--faint); font-weight: 600; letter-spacing: .12em; }
+  /* 最右竖向图标开关条：收起右栏后仅保留 38px，把横向空间还给图表 */
+  #railStrip {
+    flex: 0 0 38px; width: 38px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 8px 4px; background: var(--panel); border-left: 1px solid var(--line);
+  }
+  #railStrip button {
+    position: relative; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-s);
+    background: transparent; color: var(--dim); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: color var(--dur-fast) ease-out, background-color var(--dur-fast) ease-out;
+  }
+  #railStrip button svg { width: 16px; height: 16px; }
+  @media (hover:hover) { #railStrip button:hover { color: var(--fg); background: var(--raise); } }
+  #railStrip button.active { color: var(--gold); background: var(--gold-soft); }
+  #railStrip .rs-dot {
+    position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%;
+    background: var(--dc); display: none;
+  }
+  #railStrip button.has-dot .rs-dot { display: block; }
+  #railStrip .rs-sep { width: 18px; height: 1px; background: var(--line); margin: 2px 0; }
+  #railStrip .rs-toggle { margin-top: auto; }
+  body.rail-collapsed #railStrip .rs-toggle svg { transform: rotate(180deg); }
 
   /* F10 摘要 */
-  #quoteSec .f10-top { display: flex; justify-content: space-between; align-items: baseline; }
-  #quoteSec .nm { font-size: 16px; font-weight: 600; }
-  #quoteSec .cd { color: var(--faint); font-family: var(--mono); font-size: 11px; margin-left: 6px; }
-  #quoteSec .px { font-family: var(--mono); font-size: 18px; font-weight: 600; }
-  #quoteSec .px.stale { opacity: .55; }
-  #quoteSec .chg { font-family: var(--mono); font-size: 12px; margin-left: 6px; }
-  #f10Sec .tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  #f10Sec .tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
   .chip {
     font-size: 11px; color: var(--dim); background: var(--raise); border: 1px solid transparent; border-radius: var(--radius-xs);
     padding: 0 6px; line-height: 18px;
@@ -793,7 +924,6 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   #flowSec .track i.neg { background: var(--down); right: 50%; }
 
   /* 唐奇安状态卡：所选参数与判定方式的规则状态、接下来要判定的线位（app.js renderDcCard）。按规则假设，不是实际持仓 */
-  #rail > #dcSec { flex-shrink: 0; border-top: 1px solid var(--line); }
   #dcSec[hidden] { display: none; }
   #dcSec .dc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   #dcSec .dc-head h3 { margin: 0; font-size: 11px; color: var(--faint); font-weight: 600; letter-spacing: .12em; }
@@ -904,8 +1034,8 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   .card .price { font-family: var(--mono); font-weight: 400; }
   .card .text { color: var(--dim); margin-top: 2px; font-size: 12px; line-height: 1.45; }
 
-  /* 信号依据卡：右栏底部固定模块，左右键逐条翻看（不遮图表）；底色同右栏，卡片自身成色块 */
-  #cardsDock { flex-shrink: 0; padding: 12px; border-top: 1px solid var(--line); max-height: 50%; overflow-y: auto; }
+  /* 信号依据卡：右栏可滚分节，左右键逐条翻看（不遮图表）；底色同右栏，卡片自身成色块 */
+  #cardsDock { padding: 10px 12px; border-top: 1px solid var(--line); }
   #cardsDock[hidden] { display: none; }
   .cards-head {
     display: flex; justify-content: space-between; align-items: baseline;
@@ -959,6 +1089,10 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
     /* overflow-x: clip（非 hidden）只裁横向、不创建滚动容器，纵向 visible 得以保留：
        关闭态 #aiPop 的 translateX(100%) 不再外溢给 main，幻影横向滚动随之消失。 */
     #rail { width: 100%; border-left: 0; border-top: 1px solid var(--line); overflow: visible; overflow-x: clip; }
+    body.rail-collapsed #rail { display: flex; }
+    #railStrip, #railClose { display: none; }
+    #quoteSec { max-width: 180px; padding-right: 8px; }
+    #quoteSec .cd { display: none; }
     #railScroll { overflow: visible; }
     #cardsDock { max-height: none; }
     header { gap: 8px; padding: 0 10px; }
@@ -1238,6 +1372,12 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   <button id="sidebarExpand" class="sb-btn" aria-label="展开侧边栏" title="展开侧边栏（[）">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M9.5 4.5v15"/><path d="M13 12h6M16 9l3 3-3 3"/></svg>
   </button>
+  <div class="for-stock" id="quoteSec" style="display:none">
+    <div class="f10-top">
+      <div class="f10-id"><span class="nm" id="f10Name"></span><span class="cd" id="f10Code"></span><span id="f10Stale" class="data-status" tabindex="0" hidden></span></div>
+      <div class="f10-num"><span class="px" id="f10Px"></span><span class="chg" id="f10Chg"></span></div>
+    </div>
+  </div>
   <div class="freq for-stock" id="freqTabs"></div>
   <button id="periodBtn" class="hd-btn for-stock" type="button" aria-haspopup="dialog">展示周期</button>
   <div class="freq for-stock" id="adjustTabs" role="group" aria-label="复权模式">
@@ -1317,8 +1457,10 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
       </div>
     </div>
     <div class="draw-bar" id="drawBar" role="toolbar" aria-label="画线工具">
+      <button type="button" id="drawCursor" aria-label="选择指针" data-tip="选择指针（Esc 退出画线）" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l6.2 15.6 2.5-5.8 5.8-2.5L5 4z"/><path d="M13.5 13.5L19 19"/></svg></button>
       <div class="dt-groups" id="drawGroups" style="display:contents"></div>
-      <span class="draw-sep" aria-hidden="true"></span>
+      <span class="draw-spacer" aria-hidden="true"></span>
+      <button type="button" id="drawStay" aria-label="连续画线" data-tip="连续画线：画完后保持当前工具" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19l1-4L15 5l3 3L8 18z"/><path d="M13.5 6.5l3 3"/><path d="M14 19h6M17 16v6"/></svg></button>
       <div class="dt-group" id="drawMagnetGroup">
         <button type="button" id="drawMagnet" aria-label="端点吸附" aria-pressed="true" data-tip="端点吸附"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 8h4M14 8h4"/></svg></button>
         <button type="button" class="dt-more" id="drawMagnetMore" aria-label="吸附强度" data-tip="吸附强度" aria-haspopup="menu" aria-expanded="false" aria-controls="drawMagnetMenu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -1330,6 +1472,9 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
       <button type="button" id="drawHide" aria-label="隐藏全部画线" data-tip="隐藏全部画线" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/></svg></button>
       <button type="button" id="drawLockAll" aria-label="锁定全部画线" data-tip="锁定全部画线（只在本浏览器）" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
       <button type="button" id="drawClear" aria-label="清空当前标的的画线" data-tip="清空当前标的的画线"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+      <span class="draw-sep" aria-hidden="true"></span>
+      <button type="button" id="drawUndo" aria-label="撤销" data-tip="撤销（⌘/Ctrl+Z）" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+      <button type="button" id="drawRedo" aria-label="重做" data-tip="重做（⌘/Ctrl+Shift+Z）" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
     </div>
     <div id="chartWrap">
       <div id="chart"></div>
@@ -1343,6 +1488,7 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
         <button type="button" id="dsWidthBtn" aria-label="线条宽度" data-tip="线条宽度" aria-haspopup="menu" aria-expanded="false" aria-controls="dsWidthPop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 11.5h16" stroke-width="2.4"/><path d="M4 17.5h16" stroke-width="3.4"/></svg></button>
         <button type="button" id="dsLineBtn" aria-label="线型" data-tip="线型" aria-haspopup="menu" aria-expanded="false" aria-controls="dsLinePop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18"/><path d="M3 12h4M10 12h4M17 12h4"/><path d="M3 17h1.5M7.5 17h1.5M12 17h1.5M16.5 17h1.5M21 17h0"/></svg></button>
         <button type="button" id="dsFillBtn" aria-label="填充" data-tip="填充" aria-haspopup="dialog" aria-expanded="false" aria-controls="dsFillPop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11l6-6 7 7-6 6a2 2 0 0 1-2.8 0L5 13.8A2 2 0 0 1 5 11z"/><path d="M5 12h13"/><path d="M19.5 15.5s1.5 1.8 1.5 2.8a1.5 1.5 0 0 1-3 0c0-1 1.5-2.8 1.5-2.8z"/></svg></button>
+        <button type="button" id="dsTextBtn" aria-label="编辑文字" data-tip="编辑标注文字" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14M12 6v13M9 19h6"/></svg></button>
         <button type="button" id="dsAlertBtn" aria-label="设为提醒线" data-tip="设为提醒线（供外部脚本读取，本页不发通知）" aria-haspopup="menu" aria-expanded="false" aria-controls="dsAlertPop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg></button>
         <button type="button" id="dsLock" aria-label="锁定" data-tip="锁定：不能拖动、不能用键盘删除" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
         <button type="button" id="dsDelete" aria-label="删除" data-tip="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
@@ -1373,6 +1519,16 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
           <label class="ds-line"><span>填充背景</span><input type="checkbox" id="dsFill"></label>
           <div class="ds-swatches" id="dsFillColor" role="group" aria-label="填充颜色"></div>
           <label class="ds-line"><span>透明度</span><input type="range" id="dsAlpha" min="0" max="100" step="5" aria-label="填充透明度"><output id="dsAlphaOut"></output></label>
+        </div>
+      </div>
+      <div class="draw-text-pop" id="drawTextPop" role="dialog" aria-label="编辑标注文字" hidden>
+        <textarea id="drawTextInput" placeholder="输入标注文字…" aria-label="标注文字"></textarea>
+        <div class="draw-text-foot">
+          <span>Enter 保存 · ⇧Enter 换行</span>
+          <div class="draw-text-btns">
+            <button type="button" id="drawTextCancel">取消</button>
+            <button type="button" id="drawTextOk" class="primary">确定</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1407,58 +1563,82 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
       <div id="sub"></div>
     </div>
   </div>
-  <div id="rail">
-    <div class="sec" id="quoteSec" style="display:none">
-      <div class="f10-top">
-        <div><span class="nm" id="f10Name"></span><span class="cd" id="f10Code"></span><span id="f10Stale" class="data-status" tabindex="0" hidden></span></div>
-        <div><span class="px" id="f10Px"></span><span class="chg" id="f10Chg"></span></div>
+  <div id="rail" data-tab="all">
+    <div id="railHead">
+      <div id="railTabs" role="tablist" aria-label="右侧面板">
+        <button type="button" role="tab" data-rail-tab="all" class="active" aria-selected="true">全部</button>
+        <button type="button" role="tab" data-rail-tab="info" aria-selected="false">资料</button>
+        <button type="button" role="tab" data-rail-tab="signals" aria-selected="false">策略</button>
+        <button type="button" role="tab" data-rail-tab="ai" aria-selected="false">AI</button>
       </div>
-    </div>
-    <div class="sec" id="f10Sec" style="display:none">
-      <div class="tags" id="f10Tags"></div>
-      <div class="grid" id="f10Grid"></div>
-    </div>
-    <div class="sec" id="flowSec" style="display:none">
-      <h3>当日资金流</h3>
-      <div class="main"><span class="k">主力净流入</span><span class="v" id="flowMain"></span></div>
-      <div class="bars" id="flowBars"></div>
-      <p id="flowNote" hidden></p>
-    </div>
-    <div class="sec" id="dcSec" hidden>
-      <div class="dc-head"><h3 id="dcSecTitle">唐奇安</h3><span id="dcState" class="dc-state" title="从窗口起点空仓开始按规则推演，与实际持仓无关"></span></div>
-      <div class="dc-watch"><span class="k" id="dcWatchK"></span><span><b class="v" id="dcWatchV"></b><span class="d" id="dcWatchD"></span></span></div>
-      <div class="dc-grid" id="dcGrid"></div>
-      <p class="dc-last" id="dcLast" hidden></p>
-      <details class="dc-help"><summary>图上标记怎么看</summary>
-        <p>实线当天不变；短虚线是把最新一根算进去的下一根线位，收盘前会变。</p>
-        <p>▲▼ 两种判定方式都画：实心为收盘确认，淡色带 ~ 为盘中触价或形成中，空心为假突破。</p>
-        <p>上方规则状态与橙色止损线跟随所选判定方式，从窗口起点空仓开始按规则推演，与实际持仓无关。每笔规则持有都画出它的止损线（入场价减 2N），从入场那根画到离场那根；持有时实际比较的是止损与离场线中较高的那条，图例里的跌破说明会写明是哪一条。建议仓位按 1% 风险预算折算：止损触发时约亏总资金 1%。</p>
-      </details>
+      <button type="button" id="railClose" aria-label="收起右侧栏" title="收起右侧栏（]）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
     </div>
     <div id="railScroll">
-    <div class="sec">
-      <div class="ai-head"><h3 id="aiTitle">AI 完全分类</h3><span id="aiSampleBadge" class="ai-sample" hidden>示例</span><button id="aiRefresh" title="刷新完全分类"><span class="ic"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 12C4 16.4183 7.58172 20 12 20C14.7485 20 17.1746 18.6137 18.6152 16.5H16V14.5H22V20.5H20V18.001C18.1762 20.4286 15.2723 22 12 22C6.47715 22 2 17.5228 2 12H4ZM11.5293 8.31934C11.7059 7.8935 12.2943 7.89349 12.4707 8.31934L12.7236 8.93066C13.1556 9.97346 13.9615 10.8062 14.9746 11.2568L15.6924 11.5762C16.1026 11.759 16.1026 12.3562 15.6924 12.5391L14.9326 12.877C13.9449 13.3162 13.1534 14.1194 12.7139 15.1279L12.4668 15.6934C12.2864 16.1075 11.7137 16.1075 11.5332 15.6934L11.2871 15.1279C10.8476 14.1193 10.0552 13.3163 9.06738 12.877L8.30762 12.5391C7.89744 12.3562 7.89741 11.759 8.30762 11.5762L9.02539 11.2568C10.0385 10.8062 10.8445 9.97348 11.2764 8.93066L11.5293 8.31934ZM12 2C17.5228 2 22 6.47715 22 12H20C20 7.58172 16.4183 4 12 4C9.25151 4 6.82543 5.38634 5.38477 7.5H8V9.5H2V3.5H4V5.99902C5.82382 3.57144 8.72774 2 12 2Z"/></svg></span></button></div>
-      <div class="ai-note" id="aiDataStatus" hidden></div>
-      <div id="aiPanel"></div>
-    </div>
-    </div>
-    <div id="cardsDock" hidden>
-      <div class="cards-head"><span id="cardsTitle">信号依据卡</span><span id="cardsCount"></span>
-        <div class="cards-actions">
-          <button class="cards-nav" id="cardsPrev" aria-label="较新信号" title="较新信号">‹</button>
-          <button class="cards-nav" id="cardsNext" aria-label="较早信号" title="较早信号">›</button>
+      <div class="sec" id="f10Sec" style="display:none">
+        <div class="tags" id="f10Tags"></div>
+        <div class="grid" id="f10Grid"></div>
+      </div>
+      <div class="sec" id="flowSec" style="display:none">
+        <h3>当日资金流</h3>
+        <div class="main"><span class="k">主力净流入</span><span class="v" id="flowMain"></span></div>
+        <div class="bars" id="flowBars"></div>
+        <p id="flowNote" hidden></p>
+      </div>
+      <div class="sec" id="dcSec" hidden>
+        <div class="dc-head"><h3 id="dcSecTitle">唐奇安</h3><span id="dcState" class="dc-state" title="从窗口起点空仓开始按规则推演，与实际持仓无关"></span></div>
+        <div class="dc-watch"><span class="k" id="dcWatchK"></span><span><b class="v" id="dcWatchV"></b><span class="d" id="dcWatchD"></span></span></div>
+        <div class="dc-grid" id="dcGrid"></div>
+        <p class="dc-last" id="dcLast" hidden></p>
+        <details class="dc-help"><summary>图上标记怎么看</summary>
+          <p>实线当天不变；短虚线是把最新一根算进去的下一根线位，收盘前会变。</p>
+          <p>▲▼ 两种判定方式都画：实心为收盘确认，淡色带 ~ 为盘中触价或形成中，空心为假突破。</p>
+          <p>上方规则状态与橙色止损线跟随所选判定方式，从窗口起点空仓开始按规则推演，与实际持仓无关。每笔规则持有都画出它的止损线（入场价减 2N），从入场那根画到离场那根；持有时实际比较的是止损与离场线中较高的那条，图例里的跌破说明会写明是哪一条。建议仓位按 1% 风险预算折算：止损触发时约亏总资金 1%。</p>
+        </details>
+      </div>
+      <div class="sec" id="aiSec">
+        <div class="ai-head"><h3 id="aiTitle">AI 完全分类</h3><span id="aiSampleBadge" class="ai-sample" hidden>示例</span><button id="aiRefresh" title="刷新完全分类"><span class="ic"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 12C4 16.4183 7.58172 20 12 20C14.7485 20 17.1746 18.6137 18.6152 16.5H16V14.5H22V20.5H20V18.001C18.1762 20.4286 15.2723 22 12 22C6.47715 22 2 17.5228 2 12H4ZM11.5293 8.31934C11.7059 7.8935 12.2943 7.89349 12.4707 8.31934L12.7236 8.93066C13.1556 9.97346 13.9615 10.8062 14.9746 11.2568L15.6924 11.5762C16.1026 11.759 16.1026 12.3562 15.6924 12.5391L14.9326 12.877C13.9449 13.3162 13.1534 14.1194 12.7139 15.1279L12.4668 15.6934C12.2864 16.1075 11.7137 16.1075 11.5332 15.6934L11.2871 15.1279C10.8476 14.1193 10.0552 13.3163 9.06738 12.877L8.30762 12.5391C7.89744 12.3562 7.89741 11.759 8.30762 11.5762L9.02539 11.2568C10.0385 10.8062 10.8445 9.97348 11.2764 8.93066L11.5293 8.31934ZM12 2C17.5228 2 22 6.47715 22 12H20C20 7.58172 16.4183 4 12 4C9.25151 4 6.82543 5.38634 5.38477 7.5H8V9.5H2V3.5H4V5.99902C5.82382 3.57144 8.72774 2 12 2Z"/></svg></span></button></div>
+        <div class="ai-note" id="aiDataStatus" hidden></div>
+        <div id="aiPanel"></div>
+      </div>
+      <div id="cardsDock" hidden>
+        <div class="cards-head"><span id="cardsTitle">信号依据卡</span><span id="cardsCount"></span>
+          <div class="cards-actions">
+            <button class="cards-nav" id="cardsPrev" aria-label="较新信号" title="较新信号">‹</button>
+            <button class="cards-nav" id="cardsNext" aria-label="较早信号" title="较早信号">›</button>
+          </div>
         </div>
+        <div class="cards-body">
+          <div id="cards"></div>
+        </div>
+        <button class="text-action" id="evidenceBtn" type="button">查看依据与识别时间›</button>
       </div>
-      <div class="cards-body">
-        <div id="cards"></div>
-      </div>
-      <button class="text-action" id="evidenceBtn" type="button">查看依据与识别时间›</button>
     </div>
     <section id="aiPop" aria-label="详情" aria-hidden="true" inert>
       <button class="detail-back" id="aiPopBack" type="button">← 返回资料与研究</button>
       <div id="aiPopBody"></div>
     </section>
   </div>
+  <nav id="railStrip" aria-label="右侧栏面板开关">
+    <button type="button" data-rail-strip="all" class="active" aria-label="全部面板" title="全部面板（再点收起）" aria-pressed="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="7" height="7" rx="1.5"/><rect x="13.5" y="4" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+    </button>
+    <button type="button" data-rail-strip="info" aria-label="资料与资金" title="资料与资金流（再点收起）" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18V9m5 9V5m5 13v-6m5 6V7"/><path d="M2.5 18.5h19"/></svg>
+    </button>
+    <button type="button" data-rail-strip="signals" id="railStripSignals" aria-label="策略与信号" title="唐奇安与信号依据卡（再点收起）" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16l5-5 4 3 8-8"/><path d="M16 6h4v4"/><path d="M3 20h18"/></svg>
+      <i class="rs-dot" aria-hidden="true"></i>
+    </button>
+    <button type="button" data-rail-strip="ai" aria-label="AI 完全分类" title="AI 完全分类（再点收起）" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>
+    </button>
+    <span class="rs-sep" aria-hidden="true"></span>
+    <button type="button" id="railToggle" class="rs-toggle" aria-label="收起或展开右侧栏" title="收起/展开右侧栏（]）" aria-pressed="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/><path d="M8.5 9l3 3-3 3"/></svg>
+    </button>
+  </nav>
 </main>
 <section id="marketView" aria-label="大盘量能观测" hidden>
   <div class="mv-scroll">

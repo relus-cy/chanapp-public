@@ -563,13 +563,29 @@ test('every tool in every toolbar group places a drawing that is saved with defa
   await openWide({ app, browser });
   const kinds: string[] = await browser.evaluate(() =>
     Array.from(document.querySelectorAll('#drawBar .dt-menu [data-tool]')).map(item => (item as HTMLElement).dataset.tool));
-  expect(kinds.length).toBe(35);
-  // Click points spread over the empty-ish middle of the pane; a tool takes as many as its anchors.
+  expect(kinds.length).toBe(44);
+  // Click points spread over the empty-ish middle of the pane; freehand drags, variable-length double-clicks to finish.
   const spots = [[0.2, 0.3], [0.3, 0.55], [0.4, 0.35], [0.5, 0.6], [0.6, 0.4], [0.7, 0.65], [0.8, 0.45]];
   for (const [i, kind] of kinds.entries()) {
     await chooseTool(browser, kind);
-    const count = await browser.evaluate(kind => LightweightChartsDrawing.OVERLAY_SPECS[kind].pointCount, kind);
-    for (let k = 0; k < count; k++) await clickAt(browser, await chartPoint(browser, spots[k][0], spots[k][1]));
+    const spec = await browser.evaluate(kind => LightweightChartsDrawing.OVERLAY_SPECS[kind], kind);
+    if (spec.freehand) {
+      const a = await chartPoint(browser, spots[0][0], spots[0][1]);
+      const b = await chartPoint(browser, spots[1][0], spots[1][1]);
+      await browser.mouse.move(a.x, a.y);
+      await browser.mouse.down();
+      await browser.mouse.move(b.x, b.y, { steps: 5 });
+      await browser.mouse.up();
+    } else if (spec.variableLength) {
+      const a = await chartPoint(browser, spots[0][0], spots[0][1]);
+      const b = await chartPoint(browser, spots[1][0], spots[1][1]);
+      await clickAt(browser, a);
+      await clickAt(browser, b);
+      await browser.mouse.down();
+      await browser.mouse.up();
+    } else {
+      for (let k = 0; k < spec.pointCount; k++) await clickAt(browser, await chartPoint(browser, spots[k][0], spots[k][1]));
+    }
     // Placed on the page before the next tool; the saves (1 s debounce each) run alongside the next placements.
     await expect.poll(() => browser.evaluate(() => window.__draw.count()), kind).toBe(i + 1);
     await browser.keyboard.press('Escape');                               // deselect: the style bar leaves the pane
@@ -578,8 +594,14 @@ test('every tool in every toolbar group places a drawing that is saved with defa
   await settle();
   const saved = await drawings(app);
   expect(saved.map(d => d.body.kind)).toEqual(kinds);
-  // Untouched drawings store no style keys: the defaults the page draws with are the ones it compares against.
-  expect(saved.filter(d => Object.keys(d.body.style).length).map(d => d.body.kind)).toEqual([]);
+  // Untouched drawings store no style keys (position tools store their initial stopLevel/profitLevel distance).
+  expect(saved.filter(d => {
+    const keys = Object.keys(d.body.style);
+    if (d.body.kind === 'long-position' || d.body.kind === 'short-position') {
+      return keys.some(k => k !== 'stopLevel' && k !== 'profitLevel');
+    }
+    return keys.length > 0;
+  }).map(d => d.body.kind)).toEqual([]);
   await browser.reload();
   await expect(browser.locator('#center')).toHaveAttribute('aria-busy', 'false');
   await expect.poll(() => browser.evaluate(ids => ids.filter(id => window.__draw.labels(id) === null), saved.map(d => d.id))).toEqual([]);
@@ -594,7 +616,7 @@ test('every tool in every toolbar group places a drawing that is saved with defa
   expect((await shown('arrow-mark-up')).color).toBe('#f23645');
   expect((await shown('arrow-mark-down')).color).toBe('#089981');
   // The group buttons remember the last tool of each group.
-  await expect(screen.getByRole('button', '时空尺')).toBeVisible();
+  await expect(screen.getByRole('button', '空头盈亏比')).toBeVisible();
 });
 
 test('a locked drawing cannot be dragged or deleted with the keyboard, stays locked after reload, and lock-all is only a page setting', async ({ app, browser, screen }) => {
@@ -774,4 +796,45 @@ test('hovering a drawing button shows its name, a disabled delete says why, and 
   await screen.getByRole('button', '锁定').tap();
   await hover('#dsDelete');
   await expect(tip).toHaveText('已锁定，先解锁再删除');
+});
+
+test('continuous drawing, undo/redo, cursor button, and text annotation persist across reload', async ({ app, browser, screen }) => {
+  await openWide({ app, browser });
+  // Stay-in-drawing mode keeps the horizontal-line tool active across two placements; cursor button exits it.
+  await expect(browser.locator('#drawCursor')).toHaveAttribute('aria-pressed', 'true');
+  await browser.locator('#drawStay').tap();
+  await expect(browser.locator('#drawStay')).toHaveAttribute('aria-pressed', 'true');
+  await chooseTool(browser, 'horizontal-line');
+  await expect(browser.locator('#drawCursor')).toHaveAttribute('aria-pressed', 'false');
+  await clickAt(browser, await chartPoint(browser, 0.35, 0.4));
+  await clickAt(browser, await chartPoint(browser, 0.55, 0.6));
+  await expect.poll(() => browser.evaluate(() => window.__draw.count())).toBe(2);
+  await browser.locator('#drawCursor').tap();
+  await expect(browser.locator('#drawCursor')).toHaveAttribute('aria-pressed', 'true');
+  await browser.locator('#drawStay').tap();
+
+  // Undo removes the second line, redo brings it back cleanly without 409 conflict.
+  await expect(browser.locator('#drawUndo')).toBeEnabled();
+  await browser.locator('#drawUndo').tap();
+  await expect.poll(() => browser.evaluate(() => window.__draw.count())).toBe(1);
+  await expect(browser.locator('#drawRedo')).toBeEnabled();
+  await browser.locator('#drawRedo').tap();
+  await expect.poll(() => browser.evaluate(() => window.__draw.count())).toBe(2);
+
+  // Place a text annotation, edit its label through the style bar button, and verify persistence after reload.
+  await chooseTool(browser, 'text');
+  await clickAt(browser, await chartPoint(browser, 0.45, 0.35));
+  await expect.poll(() => browser.evaluate(() => window.__draw.count())).toBe(3);
+  await expect(browser.locator('#dsTextBtn')).toBeVisible();
+  await browser.locator('#dsTextBtn').tap();
+  await expect(browser.locator('#drawTextPop')).toBeVisible();
+  await browser.locator('#drawTextInput').fill('压力位观察');
+  await browser.locator('#drawTextOk').tap();
+  await expect(browser.locator('#drawTextPop')).toBeHidden();
+  await expect.poll(async () => (await drawings(app)).some(d => d.body.kind === 'text' && d.body.text === '压力位观察')).toBe(true);
+  await browser.reload();
+  await expect(browser.locator('#center')).toHaveAttribute('aria-busy', 'false');
+  await expect.poll(() => browser.evaluate(() => window.__draw.count())).toBe(3);
+  const saved = await drawings(app);
+  expect(saved.find(d => d.body.kind === 'text')?.body.text).toBe('压力位观察');
 });

@@ -373,15 +373,22 @@ async page => {
   check(await page.locator('#maSeg button[data-ma="13"] .dot').evaluate(e => e.style.background) === 'rgb(255, 136, 0)',
     'switch dot follows the chosen color');
   await page.locator('#maRows .ma-row[data-ma="20"] .ma-sw').click();
-  await page.locator('#maRows .ma-picker .ds-swatches button').nth(7).click();
+  const swatchBtn = page.locator('#maRows .ma-picker .ma-pal-top button').nth(12);
+  const swatchHex = await swatchBtn.getAttribute('data-color');
+  await swatchBtn.click();
   const picked = await maLines();
-  check(picked[20].color === await slotColor(8), 'preset swatch applies the slot-8 color: ' + JSON.stringify(picked[20]));
+  check(picked[20].color === swatchHex, 'preset swatch applies the chosen palette color: ' + JSON.stringify(picked[20]));
+  await page.locator('#maRows .ma-picker .ma-alpha-range').fill('50');
+  await page.locator('#maRows .ma-picker .ma-alpha-range').dispatchEvent('change');
+  const translucent = await maLines();
+  check(translucent[20].color.startsWith('rgba(') && translucent[20].color.includes('0.5'),
+    'opacity slider renders translucent MA line: ' + JSON.stringify(translucent[20]));
   check(charts.length === chartFetches, 'styling MA lines must not refetch chart data');
   await page.reload();
   await page.locator('#maSeg button[data-ma="13"]').waitFor();
   await page.waitForFunction(() => window.__maLines && Object.keys(window.__maLines()).length === 3);
   const after = await maLines();
-  check(after[13].color === '#ff8800' && after[13].width === 3 && after[20].color === picked[20].color,
+  check(after[13].color === '#ff8800' && after[13].width === 3 && after[20].color === translucent[20].color,
     'MA styles persist across reload: ' + JSON.stringify(after));
   await page.locator('#maSetBtn').click();
   check(await page.locator('#maRows .ma-row[data-ma="13"] .ma-w').inputValue() === '3', 'width select shows the saved width');

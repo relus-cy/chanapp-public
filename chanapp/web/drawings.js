@@ -237,6 +237,7 @@
     var ref = body.ref && typeof body.ref.day === 'string' && body.ref.close > 0 ? body.ref : null;
     var style = body.style && typeof body.style === 'object' && !Array.isArray(body.style) ? body.style : {};
     var out = { v: 1, kind: body.kind, adjust: body.adjust, anchors: body.anchors, style: style, ref: ref };
+    if (typeof body.text === 'string') out.text = body.text;
     if (body.locked === true) out.locked = true;
     if (body.kind === ALERT_KIND && body.alert && ALERT_DIRECTIONS[body.alert.direction]) out.alert = { direction: body.alert.direction };
     return out;
@@ -269,6 +270,9 @@
       o.transparency = 90;
     }
     if (kind === 'fib-speed-resistance-fan' || kind === 'gann-fan') o.fillBackground = false;
+    if (kind === 'brush') o.width = 2;
+    if (kind === 'highlighter') o.width = 18;
+    if (kind === 'text' || kind === 'callout' || kind === 'note' || kind === 'price-note') o.width = base.width || 1;
     return o;
   }
   // 画线库的默认样式是模块级的，装一次即可；新放置的画线和 styleDiff 的比较基准都用它
@@ -314,17 +318,76 @@
     var view = null;
     var dm = new Lib.DrawingManager(o.chart, o.series, {
       magnet: o.magnet || 'weak',
+      stayInDrawingMode: !!o.stayInDrawingMode,
       timeInfo: function () { return { timeZone: 'UTC', intraday: !!(view && isMinute(view.freq)) }; },
     });
     var code = null, records = {}, order = [], loadSeq = 0, suppress = 0, hidden = 0, skipped = 0, lockAll = !!o.lockAll;
+    var stayInDrawingMode = !!o.stayInDrawingMode;
     var gesture = false, renderPending = false;
+    var MAX_HISTORY = 50, undoStack = [], redoStack = [], applyingHistory = false;
+    var dragSnapshot = null;
+
+    function cloneBody(b) { return b ? JSON.parse(JSON.stringify(b)) : null; }
+    function clearHistory() { undoStack = []; redoStack = []; dragSnapshot = null; }
+    function pushHistory(entry) {
+      if (applyingHistory || !entry) return;
+      undoStack.push(entry);
+      if (undoStack.length > MAX_HISTORY) undoStack.shift();
+      redoStack = [];
+    }
+    function freshId() {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+      return 'dw-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    }
+    function remapHistoryId(oldId, newId) {
+      [undoStack, redoStack].forEach(function (stack) {
+        stack.forEach(function (entry) {
+          (entry.changes || []).forEach(function (ch) { if (ch.id === oldId) ch.id = newId; });
+        });
+      });
+    }
+    function applySnapshot(ch, dir) {
+      var id = ch.id, body = dir === 'undo' ? ch.before : ch.after;
+      var rec = records[id];
+      if (!body) {
+        if (!rec) return;
+        clearTimeout(rec.timer); rec.timer = null;
+        if (rec.state === 'saving') rec.deleteAfter = true;
+        else if (rec.revision == null) drop(rec);
+        else { rec.local = null; remove(rec); }
+        return;
+      }
+      var next = cloneBody(body);
+      // 服务端软删除保留 tombstone：重建已删画线时换新 id 并同步重映射历史栈，避免 PUT 409
+      if (!rec || rec.deleting || rec.deleteAfter) {
+        var nextId = freshId();
+        remapHistoryId(id, nextId);
+        rec = records[nextId] = record(nextId, code, { state: 'dirty', local: next });
+        order.push(nextId);
+      } else {
+        rec.local = next;
+        if (rec.state !== 'saving') rec.state = 'dirty';
+      }
+      schedule(rec);
+    }
+    function runHistory(entry, dir) {
+      if (!entry || !code) return;
+      applyingHistory = true;
+      try {
+        (entry.changes || []).forEach(function (ch) { applySnapshot(ch, dir); });
+      } finally {
+        applyingHistory = false;
+      }
+      render();
+    }
 
     function quiet(fn) { suppress++; try { fn(); } finally { suppress--; } }
     function state() {
       var unsaved = 0;
       order.forEach(function (id) { if (records[id] && records[id].state === 'error') unsaved++; });
       return { code: code, count: order.length, hidden: hidden, skipped: skipped, unsaved: unsaved, selection: dm.selection().slice(),
-        tool: dm.tool(), visible: dm.drawingsVisible(), lockAll: lockAll };
+        tool: dm.tool(), visible: dm.drawingsVisible(), lockAll: lockAll, stayInDrawingMode: stayInDrawingMode,
+        canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 };
     }
     function changed() { if (o.onChange) o.onChange(state()); }
     function notify(msg) { if (o.notify) o.notify(msg); }
@@ -352,6 +415,7 @@
       if (anchors.some(function (a) { return !a.dt; })) return null;
       var out = { v: 1, kind: d.kind, adjust: view.adjust, anchors: anchors, style: styleDiff(d.kind, d.style),
         ref: view.adjust === 'qfq' ? refFor(view.bars, view.freq) : null };
+      if (typeof d.text === 'string') out.text = d.text;
       if (prev && prev.locked === true) out.locked = true;      // 「锁定全部」只是本页的显示状态，不写进画线
       if (prev && d.kind === ALERT_KIND && prev.alert && ALERT_DIRECTIONS[prev.alert.direction]) out.alert = { direction: prev.alert.direction };
       return out;
@@ -469,27 +533,42 @@
       order.push(d.id);
       rec.local = bodyFrom(d, rec);
       rec.mapped = d.points.map(function (p) { return p.time; });
+      if (rec.local) pushHistory({ changes: [{ id: d.id, before: null, after: cloneBody(rec.local) }] });
       schedule(rec);
       changed();
+      if (o.onAdd) o.onAdd(d);
     });
     dm.on('update', function (d) {
       if (suppress) return;
       var rec = records[d.id];
       if (!rec) return;
-      rec.local = bodyFrom(d, rec) || rec.local;
+      var before = cloneBody(ownBody(rec));
+      var next = bodyFrom(d, rec) || rec.local;
+      rec.local = next;
       rec.mapped = d.points.map(function (p) { return p.time; });
       if (rec.state !== 'saving') rec.state = 'dirty';
+      if (gesture) {
+        if (!dragSnapshot || dragSnapshot.id !== d.id) dragSnapshot = { id: d.id, before: before };
+      } else if (before && next && JSON.stringify(before) !== JSON.stringify(next)) {
+        pushHistory({ changes: [{ id: d.id, before: before, after: cloneBody(next) }] });
+      }
       schedule(rec);
+      changed();
     });
     dm.on('remove', function (d) {
       if (suppress) return;
       var rec = records[d.id];
       if (!rec) return;
+      var before = cloneBody(ownBody(rec));
+      if (before) pushHistory({ changes: [{ id: d.id, before: before, after: null }] });
       clearTimeout(rec.timer); rec.timer = null;
       if (rec.state === 'saving') rec.deleteAfter = true;      // 保存回来后再删（或失败时直接丢弃）
       else if (rec.revision == null) drop(rec);
       else { rec.local = null; remove(rec); }
       changed();
+    });
+    dm.on('textEdit', function (d, pt) {
+      if (o.onTextEdit) o.onTextEdit(d, pt);
     });
     dm.on('selection', changed);
     dm.on('tool', changed);
@@ -501,6 +580,16 @@
     function release() {
       if (!gesture) return;
       gesture = false;
+      if (dragSnapshot) {
+        var ds = dragSnapshot;
+        dragSnapshot = null;
+        var rec = records[ds.id];
+        var after = rec && cloneBody(ownBody(rec));
+        if (ds.before && after && JSON.stringify(ds.before) !== JSON.stringify(after)) {
+          pushHistory({ changes: [{ id: ds.id, before: ds.before, after: after }] });
+          changed();
+        }
+      }
       if (renderPending) { renderPending = false; setTimeout(render, 0); }
     }
     window.addEventListener('pointerup', release);
@@ -534,7 +623,9 @@
           var points = body.anchors.map(function (a) { return { time: chartTime(a, view), price: a.price }; });
           if (points.some(function (p) { return p.time == null; })) { rec.mapped = null; return; }
           try {
-            dm.add({ id: id, kind: body.kind, points: points, style: fullStyle(body.kind, body.style), locked: !!body.locked || lockAll });
+            var item = { id: id, kind: body.kind, points: points, style: fullStyle(body.kind, body.style), locked: !!body.locked || lockAll };
+            if (typeof body.text === 'string') item.text = body.text;
+            dm.add(item);
             rec.mapped = points.map(function (p) { return p.time; });
           } catch (err) {
             skipped++; rec.mapped = null;
@@ -582,6 +673,7 @@
         if (!v) return;
         if (v.code !== code) {
           flush();
+          clearHistory();
           code = v.code; records = {}; order = []; hidden = 0; skipped = 0;
           view = buildView(v);                         // 读回之前就画的线按新标的的数据记锚点与参照
           quiet(function () { dm.clear(); });
@@ -604,9 +696,15 @@
       clearAll: function () {
         if (!code) return Promise.resolve();
         var owner = code;
+        var beforeAll = [];
+        order.forEach(function (id) {
+          var rec = records[id], b = rec && !rec.deleting && ownBody(rec);
+          if (b) beforeAll.push({ id: id, before: cloneBody(b), after: null });
+        });
         return api('DELETE', '/api/drawings/' + owner).then(function (r) {
           if (owner !== code) return;
           if (r.status !== 200) { notify('清空画线失败：' + ((r.data && r.data.detail) || ('HTTP ' + r.status))); return; }
+          if (beforeAll.length) pushHistory({ changes: beforeAll });
           order.forEach(function (id) { if (records[id]) clearTimeout(records[id].timer); });
           records = {}; order = []; hidden = 0; skipped = 0;
           quiet(function () { dm.clear(); });
@@ -614,12 +712,33 @@
         }, function () { notify('清空画线失败：网络错误'); });
       },
       setTool: function (kind) { dm.setTool(kind); },
+      setStayInDrawingMode: function (on) {
+        stayInDrawingMode = !!on;
+        if (typeof dm.setStayInDrawingMode === 'function') dm.setStayInDrawingMode(stayInDrawingMode);
+        changed();
+      },
+      undo: function () {
+        if (!undoStack.length) return false;
+        var entry = undoStack.pop();
+        redoStack.push(entry);
+        runHistory(entry, 'undo');
+        return true;
+      },
+      redo: function () {
+        if (!redoStack.length) return false;
+        var entry = redoStack.pop();
+        undoStack.push(entry);
+        runHistory(entry, 'redo');
+        return true;
+      },
       // 单条锁定写进画线；锁定全部只改本页显示（解锁全部后各条回到自己的锁定状态）
       setLocked: function (id, on) {
         var rec = records[id], d = dm.get(id), body = rec && ownBody(rec);
         if (!d || !body) return;
-        body = JSON.parse(JSON.stringify(body));
+        var before = cloneBody(body);
+        body = cloneBody(body);
         if (on) body.locked = true; else delete body.locked;
+        if (JSON.stringify(before) !== JSON.stringify(body)) pushHistory({ changes: [{ id: id, before: before, after: cloneBody(body) }] });
         rec.local = body;
         if (rec.state !== 'saving') rec.state = 'dirty';
         quiet(function () { dm.update(Object.assign({}, d, { locked: on || lockAll })); });
@@ -627,12 +746,28 @@
         changed();
       },
       isLocked: function (id) { var rec = records[id], body = rec && ownBody(rec); return !!(body && body.locked); },
+      setText: function (id, text) {
+        var rec = records[id], d = dm.get(id), body = rec && ownBody(rec);
+        if (!d || !body) return;
+        var nextText = String(text == null ? '' : text);
+        var before = cloneBody(body);
+        body = cloneBody(body);
+        body.text = nextText;
+        if (JSON.stringify(before) !== JSON.stringify(body)) pushHistory({ changes: [{ id: id, before: before, after: cloneBody(body) }] });
+        rec.local = body;
+        if (rec.state !== 'saving') rec.state = 'dirty';
+        quiet(function () { dm.update(Object.assign({}, d, { text: nextText })); });
+        schedule(rec);
+        changed();
+      },
       // 提醒线方向写进画线（null 取消）；只有水平线可设
       setAlert: function (id, direction) {
         var rec = records[id], body = rec && ownBody(rec);
         if (!body || body.kind !== ALERT_KIND) return;
-        body = JSON.parse(JSON.stringify(body));
+        var before = cloneBody(body);
+        body = cloneBody(body);
         if (ALERT_DIRECTIONS[direction]) body.alert = { direction: direction }; else delete body.alert;
+        if (JSON.stringify(before) !== JSON.stringify(body)) pushHistory({ changes: [{ id: id, before: before, after: cloneBody(body) }] });
         rec.local = body;
         if (rec.state !== 'saving') rec.state = 'dirty';
         schedule(rec);

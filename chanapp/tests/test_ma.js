@@ -172,12 +172,37 @@ const periods = cfg => cfg.map(l => l.n);
   assert.equal(ma.DEFAULT_WIDTH, 1);
 }
 
-// 恢复默认：颜色、线宽一并清掉
+// 透明度：只认 0–100 整数；100 时省略字段；非法值拒绝或丢弃不丢线；随改周期与持久化保留
 {
-  const styled = ma.setWidth(ma.setColor(ma.readConfig(store(null)), 5, '#ff0000'), 5, 3);
+  let cfg = ma.readConfig(store(null));
+  const op1 = ma.setOpacity(cfg, 5, 65);
+  assert.equal(op1.find(l => l.n === 5).opacity, 65);
+  assert.equal(op1.find(l => l.n === 13).opacity, undefined);
+  assert.equal(ma.setOpacity(op1, 5, 100).find(l => l.n === 5).opacity, undefined, '100% 不落盘冗余字段');
+  for (const bad of [-1, 101, 50.5, '60', null, undefined]) assert.equal(ma.setOpacity(op1, 5, bad), op1, String(bad));
+  let saved = null;
+  ma.writeConfig((k, v) => { saved = v; }, op1);
+  assert.deepEqual(ma.readConfig(store(saved)), op1);
+  const badSaved = JSON.stringify([
+    { n: 5, on: true, slot: 0, opacity: 40 },
+    { n: 13, on: true, slot: 1, opacity: 100 },
+    { n: 20, on: true, slot: 2, opacity: 120 },
+    { n: 55, on: false, slot: 3, opacity: 'bad' },
+  ]);
+  const clean = ma.readConfig(store(badSaved));
+  assert.equal(clean.find(l => l.n === 5).opacity, 40);
+  assert.equal(clean.find(l => l.n === 13).opacity, undefined);
+  assert.equal(clean.find(l => l.n === 20).opacity, undefined);
+  assert.equal(clean.find(l => l.n === 55).opacity, undefined);
+}
+
+// 恢复默认：颜色、线宽、透明度一并清掉
+{
+  const styled = ma.setOpacity(ma.setWidth(ma.setColor(ma.readConfig(store(null)), 5, '#ff0000'), 5, 3), 5, 50);
   const cfg = ma.defaults();
   assert.deepEqual(cfg, ma.readConfig(store(null)));
-  assert.ok(styled.find(l => l.n === 5).color && cfg.every(l => l.color === undefined && l.width === undefined));
+  assert.ok(styled.find(l => l.n === 5).color && styled.find(l => l.n === 5).opacity === 50 &&
+    cfg.every(l => l.color === undefined && l.width === undefined && l.opacity === undefined));
 }
 
 console.log('ma settings checks passed');

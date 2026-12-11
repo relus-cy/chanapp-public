@@ -1274,7 +1274,25 @@
 
   function maLine(n) { return maConfig.filter(function (l) { return l.n === n; })[0]; }
   var maPickN = null;  // 正在选色的那条线的周期；浮层关闭或该线被删时清空
-  function maLineColor(l) { return l.color || P.ma[l.slot]; }   // 自选色日夜固定，否则取当前主题的色位色
+  // 富途/TradingView 同款 10 列调色盘：1 行灰度 + 1 行高饱和主色 + 6×10 明度渐变矩阵
+  var MA_PALETTE_TOP = [
+    '#ffffff', '#e6e7e9', '#d0d2d6', '#b8bcc2', '#9ea3ac', '#80858e', '#63676f', '#4a4d54', '#2f3237', '#18191b',
+    '#e5394f', '#f26d0d', '#ffc400', '#00be76', '#82c44c', '#00c4d4', '#2979ff', '#536dfe', '#9d5cff', '#f85b9b',
+  ];
+  var MA_PALETTE_GRID = [
+    '#fdecef', '#fff3e8', '#fff4cc', '#d7faec', '#e6f5c9', '#e5f9fc', '#e8f1ff', '#eceeff', '#f2ebff', '#fde9f1',
+    '#fcc4cc', '#ffd7b5', '#f3deb2', '#99eccb', '#c4eb72', '#8cf0fb', '#bad7ff', '#d2d6ff', '#d8b4fe', '#f9b8d4',
+    '#ff7b8e', '#ffa15c', '#e6c281', '#1ee396', '#88c953', '#1ed8e8', '#93c0ff', '#7d8cff', '#c062eb', '#f899be',
+    '#f44e65', '#ff9345', '#ffc400', '#05bd75', '#52821c', '#00bed0', '#3b82f6', '#5b6cff', '#a663ff', '#f65c9d',
+    '#e0364c', '#eb6509', '#d99b00', '#00995d', '#365909', '#0096a6', '#3c73eb', '#4d59f5', '#884ae8', '#ea317c',
+    '#921928', '#b54900', '#996900', '#126646', '#213d06', '#0a6675', '#0046a3', '#484ef2', '#7128e8', '#d41361',
+  ];
+  function maOpacity(l) { return l && typeof l.opacity === 'number' ? l.opacity : chanMa.DEFAULT_OPACITY; }
+  function maBaseHex(l) { return l.color || P.ma[l.slot]; }
+  function maLineColor(l) {
+    var base = maBaseHex(l), op = maOpacity(l);
+    return op < 100 && /^#[0-9a-f]{6}$/i.test(base) ? hexA(base, op / 100) : base;
+  }
   function maColor(n) { var l = maLine(n); return l ? maLineColor(l) : P.ma[0]; }
 
   function computeMAs() {
@@ -1308,7 +1326,11 @@
     });
   }
 
-  function maCss(l) { return l.color || 'var(--ma-' + (l.slot + 1) + ')'; }
+  function maCss(l) {
+    var op = maOpacity(l);
+    if (op < 100) return maLineColor(l);
+    return l.color || 'var(--ma-' + (l.slot + 1) + ')';
+  }
 
   function maDot(l) {
     var dot = document.createElement('i');
@@ -1317,18 +1339,42 @@
     return dot;
   }
 
-  // 选色面板：色位色板（当前主题的实际色值，选中后固定）、回到默认色、#RRGGBB 输入；展开在被选线的那一行下面
+  // 选色面板：10 列色板（灰度 + 标准色 + 6 档明度矩阵）+ 透明度滑块 + #RRGGBB 输入 + 回到默认色
   function maPicker(l) {
     var box = document.createElement('div');
     box.className = 'ma-picker';
     box.setAttribute('role', 'group');
     box.setAttribute('aria-label', 'MA' + l.n + ' 颜色');
-    var sws = document.createElement('div');
-    sws.className = 'ds-swatches';
-    sws.setAttribute('role', 'group'); sws.setAttribute('aria-label', '色位色板');
-    swatches(sws, P.ma, l.color, 'color');
-    var auto = document.createElement('button');
-    auto.type = 'button'; auto.className = 'ma-auto'; auto.textContent = '默认色（随主题）';
+    var activeHex = String(l.color || maBaseHex(l) || '').toLowerCase();
+    var topGrid = document.createElement('div');
+    topGrid.className = 'ma-pal-top';
+    topGrid.setAttribute('role', 'group'); topGrid.setAttribute('aria-label', '基础色板');
+    swatches(topGrid, MA_PALETTE_TOP, l.color ? activeHex : null, 'color');
+    var mainGrid = document.createElement('div');
+    mainGrid.className = 'ma-pal-grid';
+    mainGrid.setAttribute('role', 'group'); mainGrid.setAttribute('aria-label', '梯度色板');
+    swatches(mainGrid, MA_PALETTE_GRID, l.color ? activeHex : null, 'color');
+    var alphaLabel = document.createElement('div');
+    alphaLabel.className = 'ma-alpha-label';
+    alphaLabel.textContent = '透明度(%)';
+    var alphaRow = document.createElement('div');
+    alphaRow.className = 'ma-alpha-row';
+    var op = maOpacity(l);
+    var track = document.createElement('div');
+    track.className = 'ma-alpha-track';
+    track.style.setProperty('--ma-pick-color', maBaseHex(l));
+    var range = document.createElement('input');
+    range.type = 'range'; range.className = 'ma-alpha-range';
+    range.min = String(chanMa.MIN_OPACITY); range.max = String(chanMa.MAX_OPACITY); range.step = '1';
+    range.value = String(op);
+    range.setAttribute('aria-label', 'MA' + l.n + ' 透明度');
+    track.appendChild(range);
+    var alphaVal = document.createElement('output');
+    alphaVal.className = 'ma-alpha-val';
+    alphaVal.textContent = op + '%';
+    alphaRow.appendChild(track); alphaRow.appendChild(alphaVal);
+    var foot = document.createElement('div');
+    foot.className = 'ma-picker-foot';
     var hex = document.createElement('div');
     hex.className = 'ds-hex';
     var chip = document.createElement('i');
@@ -1338,7 +1384,11 @@
     input.autocomplete = 'off'; input.placeholder = '#RRGGBB'; input.value = l.color ? l.color.toUpperCase() : '';
     input.setAttribute('aria-label', 'MA' + l.n + ' 颜色值（#RRGGBB）');
     hex.appendChild(chip); hex.appendChild(input);
-    box.appendChild(sws); box.appendChild(hex); box.appendChild(auto);
+    var auto = document.createElement('button');
+    auto.type = 'button'; auto.className = 'ma-auto'; auto.textContent = '默认色';
+    auto.title = '恢复默认色（随主题）与 100% 不透明';
+    foot.appendChild(hex); foot.appendChild(auto);
+    box.appendChild(topGrid); box.appendChild(mainGrid); box.appendChild(alphaLabel); box.appendChild(alphaRow); box.appendChild(foot);
     return box;
   }
 
@@ -1453,7 +1503,27 @@
       if (maPickN === n) maPickN = +String(input.value).trim();
       applyMa(r.config, { n: +String(input.value).trim(), sel: byEnter ? '.ma-n' : '.ma-del' });
     }
+    el('maRows').addEventListener('input', function (e) {
+      if (!e.target.classList || !e.target.classList.contains('ma-alpha-range') || maPickN == null) return;
+      var op = +e.target.value;
+      var picker = e.target.closest('.ma-picker');
+      var out = picker && picker.querySelector('.ma-alpha-val');
+      if (out) out.textContent = op + '%';
+      maConfig = chanMa.setOpacity(maConfig, maPickN, op);
+      refreshMaSeries();
+      var l = maLine(maPickN);
+      if (l) {
+        var swBtn = el('maRows').querySelector('.ma-row[data-ma="' + maPickN + '"] .ma-sw');
+        if (swBtn) swBtn.style.background = maCss(l);
+        var chip = picker && picker.querySelector('.ds-hex i');
+        if (chip) chip.style.background = maCss(l);
+      }
+    });
     el('maRows').addEventListener('change', function (e) {
+      if (e.target.classList && e.target.classList.contains('ma-alpha-range') && maPickN != null) {
+        applyMa(chanMa.setOpacity(maConfig, maPickN, +e.target.value), { abs: '.ma-picker .ma-alpha-range' });
+        return;
+      }
       var row = e.target.closest('.ma-row'); if (!row) return;
       if (e.target.classList.contains('ma-on')) {
         var n = +row.dataset.ma;
@@ -1502,8 +1572,10 @@
       if (pick) {
         var pn = maPickN;
         el('maErr').textContent = '';
-        applyMa(chanMa.setColor(maConfig, pn, pick.classList.contains('ma-auto') ? null : pick.dataset.color),
-          { abs: '.ma-row[data-ma="' + pn + '"] .ma-sw' });
+        var nextCfg = pick.classList.contains('ma-auto')
+          ? chanMa.setOpacity(chanMa.setColor(maConfig, pn, null), pn, chanMa.DEFAULT_OPACITY)
+          : chanMa.setColor(maConfig, pn, pick.dataset.color);
+        applyMa(nextCfg, { abs: '.ma-row[data-ma="' + pn + '"] .ma-sw' });
         return;
       }
       var del = e.target.closest('.ma-del'); if (!del) return;
@@ -1772,6 +1844,8 @@
     var bars = klineData, last = bars.length ? bars[bars.length - 1] : null;
     var sum = dc && chanDonchian.statusSummary(dc, dcSettings.mode, last && last.close);
     el('dcSec').hidden = !sum;
+    var stripSig = el('railStripSignals');
+    if (stripSig) stripSig.classList.toggle('has-dot', !!sum);
     if (!sum) return;
     var touch = dcSettings.mode === 'touch';
     el('dcSecTitle').textContent = '唐奇安 ' + dcSettings.key + ' · ' + DC_MODE_TEXT[dcSettings.mode];
@@ -2252,6 +2326,7 @@
     else if (kind === 'bs') html = renderSignalDetail(payload);
     else return;
     if (!html) return;  // 渲染落空（如 payload 缺失）不开空覆盖层
+    if (typeof ensureRightRailOpen === 'function') ensureRightRailOpen();
     el('aiPopBody').innerHTML = html;
     detailKind = kind;
     aiPopupTrigger = trigger || document.activeElement;
@@ -3416,16 +3491,113 @@
 
   initSidebar();
 
-  /* 右栏依据卡与副图共享底部分带：cardsDock 高度跟随 subWrap，两条分隔线始终同高（桌面；窄屏块布局不同步） */
-  (function syncCardsDockHeight() {
-    var dock = el('cardsDock'), sub = el('subWrap');
-    var mq = window.matchMedia('(min-width: 761px)');
-    function sync() {
-      dock.style.height = mq.matches ? Math.round(sub.getBoundingClientRect().height) + 'px' : '';
+  // ---------- 右侧栏收起/展开与分区 Tab（参考富途最右窄图标开关条） ----------
+  var RAIL_TABS = { all: 1, info: 1, signals: 1, ai: 1 };
+  var railOpen = (function () {
+    try { return localStorage.getItem('chanapp-rail-open') !== '0'; } catch (_) { return true; }
+  })();
+  var railTab = (function () {
+    try {
+      var saved = localStorage.getItem('chanapp-rail-tab');
+      return RAIL_TABS[saved] ? saved : 'all';
+    } catch (_) { return 'all'; }
+  })();
+  function resizeChartsAfterLayout() {
+    if (!charts) return;
+    requestAnimationFrame(function () {
+      try {
+        var mc = el('chart'), sc = el('sub');
+        if (mc && mc.clientWidth > 0 && mc.clientHeight > 0) charts.main.resize(mc.clientWidth, mc.clientHeight);
+        if (sc && sc.clientWidth > 0 && sc.clientHeight > 0) charts.macdChart.resize(sc.clientWidth, sc.clientHeight);
+      } catch (_) {}
+    });
+  }
+  function syncRightRail(opts) {
+    var rail = el('rail');
+    if (!rail) return;
+    rail.dataset.tab = railTab;
+    document.body.classList.toggle('rail-collapsed', !railOpen);
+    Array.prototype.forEach.call(document.querySelectorAll('#railTabs [data-rail-tab]'), function (b) {
+      var on = b.dataset.railTab === railTab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#railStrip [data-rail-strip]'), function (b) {
+      var on = railOpen && b.dataset.railStrip === railTab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var toggle = el('railToggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', railOpen ? 'true' : 'false');
+      toggle.setAttribute('aria-label', railOpen ? '收起右侧栏' : '展开右侧栏');
+      toggle.title = railOpen ? '收起右侧栏（]）' : '展开右侧栏（]）';
     }
-    new ResizeObserver(sync).observe(sub);
-    mq.addEventListener('change', sync);
-    sync();
+    if (!opts || opts.save !== false) {
+      try {
+        localStorage.setItem('chanapp-rail-open', railOpen ? '1' : '0');
+        localStorage.setItem('chanapp-rail-tab', railTab);
+      } catch (_) {}
+    }
+    if (!opts || opts.resize !== false) resizeChartsAfterLayout();
+  }
+  function ensureRightRailOpen() {
+    if (railOpen) return;
+    railOpen = true;
+    syncRightRail();
+  }
+  (function initRightRail() {
+    var tabs = el('railTabs'), strip = el('railStrip'), closeBtn = el('railClose'), toggleBtn = el('railToggle');
+    if (tabs) {
+      tabs.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-rail-tab]');
+        if (!b || !RAIL_TABS[b.dataset.railTab]) return;
+        railTab = b.dataset.railTab;
+        railOpen = true;
+        closeDetail();
+        syncRightRail();
+      });
+    }
+    if (strip) {
+      strip.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-rail-strip]');
+        if (!b || !RAIL_TABS[b.dataset.railStrip]) return;
+        var next = b.dataset.railStrip;
+        if (railOpen && railTab === next) {
+          railOpen = false;
+          closeDetail();
+        } else {
+          railTab = next;
+          railOpen = true;
+          closeDetail();
+        }
+        syncRightRail();
+      });
+    }
+    if (closeBtn) {
+      closeBtn.addEventListener('click', function () {
+        railOpen = false;
+        closeDetail();
+        syncRightRail();
+      });
+    }
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', function () {
+        railOpen = !railOpen;
+        if (!railOpen) closeDetail();
+        syncRightRail();
+      });
+    }
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== ']' || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target && ev.target.tagName || '')) return;
+      if (el('periodDialog').open) return;
+      railOpen = !railOpen;
+      if (!railOpen) closeDetail();
+      syncRightRail();
+      ev.preventDefault();
+    });
+    syncRightRail({ save: false, resize: false });
   })();
   el('refetchBtn').addEventListener('click', function () { refetchCurrent(); });
   el('themeBtn').addEventListener('click', function () {
@@ -3633,6 +3805,17 @@
       ['circle', '圆', '<circle cx="12" cy="12" r="8"/>'],
       ['ellipse', '椭圆', '<ellipse cx="12" cy="12" rx="10" ry="6"/>'],
     ]],
+    ['brush', '画笔', [
+      ['brush', '画笔', '<path d="M4 20c2-1 3-3 3-5l9-9 3 3-9 9c-2 0-4 1-6 2z"/><path d="M14 8l3 3"/>'],
+      ['highlighter', '荧光笔', '<path d="M9 11l6-6 4 4-6 6-4-4z"/><path d="M9 11l-4 4v4h4l4-4"/><path d="M4 21h16"/>'],
+      ['path', '路径', '<path d="M4 18l5-8 5 4 6-9"/><path d="M16 5h4v4"/>'],
+    ]],
+    ['text', '文字标注', [
+      ['text', '文字', '<path d="M5 6h14M12 6v13M9 19h6"/>'],
+      ['price-note', '价格标签', '<path d="M4 18l5-5"/><rect x="9" y="6" width="11" height="8" rx="2"/><circle cx="4" cy="18" r="1.5"/>'],
+      ['callout', '引出标注', '<path d="M4 5h16v10H10l-5 4v-4H4z"/>'],
+      ['note', '便签', '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 9h8M8 13h6"/>'],
+    ]],
     ['arrow', '箭头', [
       ['arrow', '箭头', '<path d="M5 19 19 5M11 5h8v8"/>'],
       ['arrow-mark-up', '上箭头', '<path d="M12 20V5M6 11l6-6 6 6"/>'],
@@ -3651,6 +3834,8 @@
       ['date-range', '时间尺', '<path d="M4 12h16M4 8v8M20 8v8"/>'],
       ['price-range', '空间尺', '<path d="M12 4v16M8 4h8M8 20h8"/>'],
       ['date-and-price-range', '时空尺', '<path d="M4 15h13M4 11v8M12 4v16M8 4h8"/>'],
+      ['long-position', '多头盈亏比', '<rect x="4" y="4" width="16" height="7" rx="1"/><rect x="4" y="11" width="16" height="9" rx="1"/><path d="M4 11h16"/>'],
+      ['short-position', '空头盈亏比', '<rect x="4" y="4" width="16" height="9" rx="1"/><rect x="4" y="13" width="16" height="7" rx="1"/><path d="M4 13h16"/>'],
     ]],
   ];
   var DRAW_TOOL = {};     // 工具 → {group, name, icon}
@@ -3684,8 +3869,11 @@
   try { drawGroupTool = JSON.parse(localStorage.getItem('chanapp-drawing-tools') || '{}') || {}; } catch (_) { drawGroupTool = {}; }
   var drawBarOn = readPref('chanapp-drawing-bar', '1') !== '0';
   var drawLockAll = readPref('chanapp-drawing-lock', '0') === '1';
+  var drawStay = readPref('chanapp-drawing-stay', '0') === '1';
+  var TEXT_EDIT_KINDS = { text: 1, callout: 1, note: 1, 'price-note': 1 };
   var drawMsg = null, drawMsgTimer = null;
   var drawPop = null;                   // 当前打开的下拉菜单或样式面板 {pop, btn}
+  var drawTextId = null;                // 正在编辑文字的画线 id
   var floatFor = null, floatPos = null, floatMoved = false, lastChartPt = null;
 
   // 取已渲染那份应答的标的、周期与复权，不取 state：换标的或周期时 state 先变、K 线后到，中间不能拿旧 K 线映射或换算新标的的画线
@@ -3703,12 +3891,14 @@
         Lib: LightweightChartsDrawing, chart: charts.main, series: charts.candleSeries,
         fetch: function (url, options) { return fetch(url, options); },
         view: drawingView, magnet: drawMagnet === 'off' ? 'off' : drawMagnet, lockAll: drawLockAll,
+        stayInDrawingMode: drawStay,
         // 记住的颜色按换色规则补全文字、填充和档位（旧版本只记了线条颜色）
         styleFor: function (kind) {
           var r = drawStyles[kind];
           if (!r || !r.color) return r || null;
           return Object.assign(chanDrawings.recolorPatch(LightweightChartsDrawing.defaultStyleFor(kind), r.color), r);
         },
+        onTextEdit: function (d, pt) { openDrawText(d, pt); },
         onChange: renderDrawUi, notify: drawNotify,
       });
       Object.keys(DRAW_TOOL).forEach(function (kind) {
@@ -3816,10 +4006,41 @@
     bar.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
   }
 
+  function closeDrawText() {
+    var pop = el('drawTextPop');
+    if (pop) pop.hidden = true;
+    drawTextId = null;
+  }
+  function openDrawText(d, pt) {
+    var pop = el('drawTextPop'), input = el('drawTextInput'), wrap = el('chartWrap');
+    if (!pop || !input || !d) return;
+    closeDrawPop();
+    drawTextId = d.id;
+    input.value = typeof d.text === 'string' ? d.text : '';
+    pop.hidden = false;
+    var anchor = pt || lastChartPt || { x: wrap.clientWidth / 2, y: wrap.clientHeight / 2 };
+    var w = pop.offsetWidth || 240, h = pop.offsetHeight || 100;
+    var x = Math.max(8, Math.min(anchor.x - w / 2, wrap.clientWidth - w - 80));
+    var y = Math.max(8, Math.min(anchor.y + 14, wrap.clientHeight - h - 34));
+    pop.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
+    input.focus();
+    input.select();
+  }
+  function commitDrawText() {
+    if (!drawTextId || !drawCtl) { closeDrawText(); return; }
+    var input = el('drawTextInput');
+    drawCtl.setText(drawTextId, input ? input.value : '');
+    closeDrawText();
+    renderDrawUi();
+  }
+
   function renderDrawUi() {
-    var st = drawCtl ? drawCtl.state() : { tool: null, visible: true, hidden: 0, unsaved: 0, lockAll: drawLockAll };
+    var st = drawCtl ? drawCtl.state() : { tool: null, visible: true, hidden: 0, unsaved: 0, lockAll: drawLockAll,
+      stayInDrawingMode: drawStay, canUndo: false, canRedo: false };
     el('drawToggle').setAttribute('aria-pressed', drawBarOn ? 'true' : 'false');
     el('drawBar').hidden = !drawBarOn;
+    var cursorBtn = el('drawCursor');
+    if (cursorBtn) cursorBtn.setAttribute('aria-pressed', !st.tool ? 'true' : 'false');
     DRAW_GROUPS.forEach(function (g) {
       var group = el('drawGroups').querySelector('[data-group="' + g[0] + '"]');
       var kind = groupTool(g), main = group.querySelector('.dt-main'), meta = DRAW_TOOL[kind];
@@ -3834,6 +4055,11 @@
         item.setAttribute('aria-checked', item.dataset.tool === kind ? 'true' : 'false');
       });
     });
+    var stayBtn = el('drawStay');
+    if (stayBtn) {
+      stayBtn.setAttribute('aria-pressed', st.stayInDrawingMode ? 'true' : 'false');
+      stayBtn.dataset.tip = st.stayInDrawingMode ? '连续画线：已开启（画完保持当前工具）' : '连续画线：已关闭（画完自动退回指针）';
+    }
     el('drawMagnet').setAttribute('aria-pressed', drawMagnet !== 'off' ? 'true' : 'false');
     el('drawMagnet').dataset.tip = (drawMagnet === 'off' ? '端点吸附：已关闭' : '端点吸附：' + MAGNET_LABEL[drawStrength]) +
       '（按住 Shift 临时关闭，Ctrl/⌘ 临时强吸附）';
@@ -3845,6 +4071,9 @@
     el('drawLockAll').setAttribute('aria-pressed', st.lockAll ? 'true' : 'false');
     el('drawLockAll').dataset.tip = st.lockAll ? '解锁全部画线' : '锁定全部画线（只在本浏览器）';
     el('drawLockAll').setAttribute('aria-label', st.lockAll ? '解锁全部画线' : '锁定全部画线');
+    var undoBtn = el('drawUndo'), redoBtn = el('drawRedo');
+    if (undoBtn) undoBtn.disabled = !st.canUndo;
+    if (redoBtn) redoBtn.disabled = !st.canRedo;
     var note = el('drawNote');
     note.innerHTML = '';
     var parts = [];
@@ -3889,6 +4118,8 @@
     var fill = !!DRAW_FILL_KINDS[d.kind];
     el('dsFillBtn').hidden = !fill;
     if (!fill && drawPop && drawPop.pop === el('dsFillPop')) closeDrawPop();
+    var textBtn = el('dsTextBtn');
+    if (textBtn) textBtn.hidden = !TEXT_EDIT_KINDS[d.kind];
     el('dsFill').checked = !!s.fillBackground;
     var alpha = s.transparency == null ? 80 : s.transparency;
     el('dsAlpha').value = alpha;
@@ -4012,6 +4243,12 @@
       if (!drawCtl) return;
       if (b.dataset.tool) {
         pickTool(b.dataset.tool);
+      } else if (b.id === 'drawCursor') {
+        drawCtl.setTool(null);
+      } else if (b.id === 'drawStay') {
+        drawStay = !drawCtl.state().stayInDrawingMode;
+        writePref('chanapp-drawing-stay', drawStay ? '1' : '0');
+        drawCtl.setStayInDrawingMode(drawStay);
       } else if (b.dataset.magnet) {
         setMagnet(b.dataset.magnet);
       } else if (b.id === 'drawMagnet') {
@@ -4026,6 +4263,12 @@
         var st = drawCtl.state();
         if (!st.count) { drawNotify('当前标的没有画线'); return; }
         if (window.confirm('清空 ' + st.code + ' 的全部 ' + st.count + ' 条画线？前复权和不复权下画的、锁定的都会删除。')) drawCtl.clearAll();
+      } else if (b.id === 'drawUndo') {
+        closeDrawText();
+        drawCtl.undo();
+      } else if (b.id === 'drawRedo') {
+        closeDrawText();
+        drawCtl.redo();
       }
       renderDrawUi();
     });
@@ -4064,7 +4307,23 @@
       if (d) drawCtl.setLocked(d.id, !drawCtl.isLocked(d.id));
       renderDrawUi();
     });
-    el('dsDelete').addEventListener('click', function () { closeDrawPop(); if (drawCtl) drawCtl.removeSelected(); renderDrawUi(); });
+    el('dsDelete').addEventListener('click', function () { closeDrawPop(); closeDrawText(); if (drawCtl) drawCtl.removeSelected(); renderDrawUi(); });
+    var dsTextBtn = el('dsTextBtn');
+    if (dsTextBtn) {
+      dsTextBtn.addEventListener('click', function () {
+        var d = drawCtl && drawCtl.selected();
+        if (d) openDrawText(d);
+      });
+    }
+    var txtOk = el('drawTextOk'), txtCancel = el('drawTextCancel'), txtInput = el('drawTextInput');
+    if (txtOk) txtOk.addEventListener('click', commitDrawText);
+    if (txtCancel) txtCancel.addEventListener('click', closeDrawText);
+    if (txtInput) {
+      txtInput.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); commitDrawText(); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); closeDrawText(); }
+      });
+    }
     // 拖动样式条
     el('dsGrip').addEventListener('pointerdown', function (ev) {
       ev.preventDefault();
@@ -4090,13 +4349,30 @@
     function released() { wrap.classList.remove('dw-gesture'); }
     window.addEventListener('pointerup', released);
     window.addEventListener('pointercancel', released);
-    // 点到菜单和面板以外的地方就收起
+    // 点到菜单、面板和文字编辑框以外的地方就收起
     document.addEventListener('pointerdown', function (ev) {
       if (drawPop && !drawPop.pop.contains(ev.target) && !drawPop.btn.contains(ev.target)) closeDrawPop();
+      var txtPop = el('drawTextPop');
+      if (drawTextId && txtPop && !txtPop.hidden && !txtPop.contains(ev.target) && ev.target !== el('dsTextBtn')) commitDrawText();
     }, true);
-    // Escape 先收起画线菜单，再交给画线：退出工具或取消选中，不再连带收起侧栏；其他浮层或对话框开着时照旧由它们处理
+    // 撤销/重做快捷键（⌘/Ctrl+Z、⌘/Ctrl+Shift+Z、Ctrl+Y）
+    document.addEventListener('keydown', function (ev) {
+      if (!drawCtl || !drawBarOn) return;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target && ev.target.tagName || '')) return;
+      if (el('periodDialog').open) return;
+      var mod = ev.metaKey || ev.ctrlKey;
+      if (!mod || ev.altKey) return;
+      var k = String(ev.key || '').toLowerCase();
+      if (k === 'z' && !ev.shiftKey) {
+        if (drawCtl.undo()) { ev.preventDefault(); renderDrawUi(); }
+      } else if ((k === 'z' && ev.shiftKey) || (k === 'y' && !ev.metaKey)) {
+        if (drawCtl.redo()) { ev.preventDefault(); renderDrawUi(); }
+      }
+    });
+    // Escape 先收起文字编辑框与画线菜单，再交给画线：退出工具或取消选中，不再连带收起侧栏；其他浮层或对话框开着时照旧由它们处理
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Escape') return;
+      if (drawTextId) { closeDrawText(); ev.preventDefault(); ev.stopImmediatePropagation(); return; }
       if (drawPop) { closeDrawPop(); renderDrawUi(); ev.preventDefault(); ev.stopImmediatePropagation(); return; }
       if (!drawCtl || !drawCtl.consumesEscape()) return;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target && ev.target.tagName || '')) return;

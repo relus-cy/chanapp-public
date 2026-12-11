@@ -11,6 +11,7 @@
   var STORE_KEY = 'chanapp-ma';
   var MAX = 10, MIN_N = 2, MAX_N = 999;
   var MIN_W = 1, MAX_W = 4, DEFAULT_WIDTH = 1;
+  var MIN_OPACITY = 0, MAX_OPACITY = 100, DEFAULT_OPACITY = 100;
   var DEFAULTS = [5, 13, 20, 55, 144, 250];
   var DEFAULT_ON = [5, 13, 20];
   var ADD_CANDIDATES = [10, 30, 60, 89, 120, 34, 233];   // 添加时依次取第一个未用的周期
@@ -27,6 +28,8 @@
 
   function validW(w) { return typeof w === 'number' && w % 1 === 0 && w >= MIN_W && w <= MAX_W; }
 
+  function validOpacity(op) { return typeof op === 'number' && op % 1 === 0 && op >= MIN_OPACITY && op <= MAX_OPACITY; }
+
   function freeSlot(lines) {
     for (var s = 0; s < MAX; s++) {
       if (!lines.some(function (l) { return l.slot === s; })) return s;
@@ -42,8 +45,9 @@
       if (kept.some(function (l) { return l.n === raw.n; })) return;
       var line = { n: raw.n, on: raw.on === true, slot: raw.slot };
       var color = normColor(raw.color);
-      if (color) line.color = color;       // 非法的自选色、线宽只丢样式，线保留
+      if (color) line.color = color;       // 非法的自选色、线宽、透明度只丢样式，线保留
       if (validW(raw.width)) line.width = raw.width;
+      if (validOpacity(raw.opacity) && raw.opacity < DEFAULT_OPACITY) line.opacity = raw.opacity;
       kept.push(line);
     });
     var taken = {};
@@ -80,6 +84,7 @@
       var c = { n: l.n, on: l.on, slot: l.slot };
       if (l.color) c.color = l.color;
       if (l.width) c.width = l.width;
+      if (validOpacity(l.opacity) && l.opacity < DEFAULT_OPACITY) c.opacity = l.opacity;
       return c;
     });
   }
@@ -94,6 +99,17 @@
   function setWidth(cfg, n, width) {
     if (!validW(width)) return cfg;
     return copy(cfg).map(function (l) { if (l.n === n) l.width = width; return l; });
+  }
+
+  function setOpacity(cfg, n, opacity) {
+    if (!validOpacity(opacity)) return cfg;
+    return copy(cfg).map(function (l) {
+      if (l.n === n) {
+        if (opacity < DEFAULT_OPACITY) l.opacity = opacity;
+        else delete l.opacity;
+      }
+      return l;
+    });
   }
 
   function toggle(cfg, n) {
@@ -137,8 +153,10 @@
     return out;
   }
 
-  var api = { STORE_KEY: STORE_KEY, MAX: MAX, MIN_W: MIN_W, MAX_W: MAX_W, DEFAULT_WIDTH: DEFAULT_WIDTH, MIN_N: MIN_N, MAX_N: MAX_N, defaults: defaults, readConfig: readConfig,
-    writeConfig: writeConfig, toggle: toggle, setColor: setColor, setWidth: setWidth, setPeriod: setPeriod, canAdd: canAdd, add: add, remove: remove, sma: sma };
+  var api = { STORE_KEY: STORE_KEY, MAX: MAX, MIN_W: MIN_W, MAX_W: MAX_W, DEFAULT_WIDTH: DEFAULT_WIDTH,
+    MIN_OPACITY: MIN_OPACITY, MAX_OPACITY: MAX_OPACITY, DEFAULT_OPACITY: DEFAULT_OPACITY, MIN_N: MIN_N, MAX_N: MAX_N,
+    defaults: defaults, readConfig: readConfig, writeConfig: writeConfig, toggle: toggle, setColor: setColor,
+    setWidth: setWidth, setOpacity: setOpacity, setPeriod: setPeriod, canAdd: canAdd, add: add, remove: remove, sma: sma };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.chanMa = api;
 })(this);
