@@ -17,8 +17,81 @@
 
   var ORDER = ['two', 'sh000016', 'sh000300', 'sh000688', 'sh000852', 'csi932000', 'sz399006'];
   var STYLE_ORDER = ['sh000016', 'sh000300', 'sh000688', 'sh000852', 'csi932000', 'sz399006'];
+  var KEY_LABELS = {
+    two: '沪深两市',
+    sh000016: '上证50',
+    sh000300: '沪深300',
+    sh000688: '科创50',
+    sh000852: '中证1000',
+    csi932000: '中证2000',
+    sz399006: '创业板指',
+  };
+  var SORT_COLS = { cur: 1, deltaPct: 1, pred: 1, share: 1, rvol: 1 };
   var READ_STORAGE_KEY = 'chanapp-mv-read';
   var PREFS_STORAGE_KEY = 'chanapp-mv-prefs';
+
+  function normalizeOrder(saved) {
+    var rest = [];
+    if (Array.isArray(saved)) {
+      saved.forEach(function (k) {
+        if (STYLE_ORDER.indexOf(k) >= 0 && rest.indexOf(k) < 0) rest.push(k);
+      });
+    }
+    STYLE_ORDER.forEach(function (k) {
+      if (rest.indexOf(k) < 0) rest.push(k);
+    });
+    return ['two'].concat(rest);
+  }
+
+  function reorderKeys(order, fromKey, toKey) {
+    var norm = normalizeOrder(order);
+    var rest = norm.slice(1);
+    var fi = rest.indexOf(fromKey), ti = rest.indexOf(toKey);
+    if (fi < 0 || ti < 0 || fi === ti) return norm;
+    var item = rest.splice(fi, 1)[0];
+    rest.splice(ti, 0, item);
+    return ['two'].concat(rest);
+  }
+
+  function sortRowKeys(customOrder, metrics, sortBy, sortDir) {
+    var norm = normalizeOrder(customOrder);
+    var rest = norm.slice(1);
+    if (!SORT_COLS[sortBy]) return ['two'].concat(rest);
+    var two = metrics && metrics.two;
+    var dir = sortDir === 'asc' ? 1 : -1;
+    function valOf(k) {
+      var x = metrics && metrics[k];
+      if (!x || !x.available) return null;
+      if (sortBy === 'share') return two && two.cur > 0 ? (x.cur / two.cur) * 100 : 0;
+      return typeof x[sortBy] === 'number' && isFinite(x[sortBy]) ? x[sortBy] : null;
+    }
+    var sorted = rest.slice().sort(function (a, b) {
+      var va = valOf(a), vb = valOf(b);
+      if (va == null && vb == null) return rest.indexOf(a) - rest.indexOf(b);
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (va !== vb) return (va - vb) * dir;
+      return rest.indexOf(a) - rest.indexOf(b);
+    });
+    return ['two'].concat(sorted);
+  }
+
+  function normalizeAlertKeys(saved) {
+    if (!Array.isArray(saved)) return ORDER.slice();
+    var out = [];
+    saved.forEach(function (k) {
+      if (ORDER.indexOf(k) >= 0 && out.indexOf(k) < 0) out.push(k);
+    });
+    return out;
+  }
+
+  function baseDisplayName(base) {
+    return base === 'med4' ? '5日成交对比' : '昨日成交对标';
+  }
+
+  function baseShortName(base) {
+    return base === 'med4' ? '5日对比' : '昨日对标';
+  }
 
   function sumRange(arr, end) {
     if (!arr || !arr.length) return 0;
@@ -178,12 +251,16 @@
     var rvolTh = o.rvolTh != null ? o.rvolTh : 1.8;
     var accelTh = o.accelTh != null ? o.accelTh : 1.45;
     var cooldown = o.cooldown != null ? o.cooldown : 5;
+    var allowedSet = o.allowedKeys != null
+      ? (o.allowedKeys instanceof Set ? o.allowedKeys : new Set(o.allowedKeys))
+      : null;
     var tradeDate = data.trade_date || '';
     var map = withComposite(data);
     var events = [];
 
     for (var kIdx = 0; kIdx < ORDER.length; kIdx++) {
       var key = ORDER[kIdx];
+      if (allowedSet && !allowedSet.has(key)) continue;
       var item = map[key];
       if (!item || !item.available || !item.ta || item.ta.length < 9) continue;
       var rTh = key === 'two' ? Math.max(1.3, rvolTh - 0.15) : rvolTh;
@@ -254,20 +331,29 @@
     return { trade_date: tradeDate || '', read_ids: Array.from(seen) };
   }
 
-  function chartLegendItems(chartMode, base, histN) {
-    var n = histN || 4;
+  function chartLegendItems(chartMode, base) {
     if (chartMode === 'min') {
       return [
-        { cls: 'mv-lg-bar', label: '今日每分钟' },
-        { cls: 'mv-lg-bar surge', label: '短时放量窗口' },
-        { cls: 'mv-lg-line dash', label: base === 'yday' ? '昨日同期' : ('近' + n + '日中位') },
+        { cls: 'mv-lg-bar', label: '今日单分' },
+        { cls: 'mv-lg-bar surge', label: '短时放量' },
+        { cls: 'mv-lg-line dash', label: baseShortName(base) },
+      ];
+    }
+    if (chartMode === 'cum') {
+      return [
+        { cls: 'mv-lg-line', label: '今日累计' },
+        { cls: 'mv-lg-line dash', label: '昨日对标' },
+        { cls: 'mv-lg-line med', label: '5日对比' },
+        { cls: 'mv-lg-dot', label: '放量触发' },
       ];
     }
     return [
       { cls: 'mv-lg-line', label: '今日累计' },
-      { cls: 'mv-lg-line dash', label: '昨日同期' },
-      { cls: 'mv-lg-line med', label: '近' + n + '日中位' },
-      { cls: 'mv-lg-dot', label: '短时放量触发点' },
+      { cls: 'mv-lg-line dash', label: '昨日对标' },
+      { cls: 'mv-lg-line med', label: '5日对比' },
+      { cls: 'mv-lg-bar', label: '今日单分' },
+      { cls: 'mv-lg-bar surge', label: '短时放量' },
+      { cls: 'mv-lg-dot', label: '放量触发' },
     ];
   }
 
@@ -275,6 +361,13 @@
     SLOTS: SLOTS,
     ORDER: ORDER,
     STYLE_ORDER: STYLE_ORDER,
+    KEY_LABELS: KEY_LABELS,
+    normalizeOrder: normalizeOrder,
+    reorderKeys: reorderKeys,
+    sortRowKeys: sortRowKeys,
+    normalizeAlertKeys: normalizeAlertKeys,
+    baseDisplayName: baseDisplayName,
+    baseShortName: baseShortName,
     buildComposite: buildComposite,
     withComposite: withComposite,
     computeMetrics: computeMetrics,
@@ -308,13 +401,18 @@
     error: null,
     selectedKey: 'two',
     base: 'yday',             // 'yday' | 'med4'
-    chartMode: 'cum',         // 'cum' | 'min'
+    chartMode: 'combo',       // 'combo' (累计+逐分钟上下联动合并视图)
     feedFilter: 'all',        // 'all' | 'cur'
     highlightIdx: null,
     hoverIdx: null,
     rvolTh: 1.8,
     accelTh: 1.45,
     cooldown: 5,
+    alertKeys: ORDER.slice(),
+    customOrder: ORDER.slice(),
+    sortBy: 'custom',         // 'custom' | 'cur' | 'deltaPct' | 'pred' | 'share' | 'rvol'
+    sortDir: 'desc',          // 'desc' | 'asc'
+    dragKey: null,
     readState: { trade_date: '', read_ids: [] },
     countdown: 10,
     hooks: {},
@@ -461,7 +559,7 @@
         emptyBox.hidden = false;
         contentBox.hidden = true;
         el('mvEmptyTitle').textContent = '离线 demo 模式暂不提供大盘实时量能';
-        el('mvEmptyDesc').textContent = '真实模式下每 10 秒自动观测沪深两市与核心宽基量能，并按近 5 日分时权重推算全天成交额与短时放量提醒。';
+        el('mvEmptyDesc').textContent = '仅真实模式可用';
       }
       return;
     }
@@ -472,7 +570,7 @@
         emptyBox.hidden = false;
         contentBox.hidden = true;
         el('mvEmptyTitle').textContent = st.error ? '大盘量能暂不可用（' + st.error + '）' : '正在加载大盘量能…';
-        el('mvEmptyDesc').textContent = st.error ? '上游行情暂时不可达，可点击顶栏「刷新」重试。' : '首次加载需拉取近 5 日 1 分钟基准分时，请稍候。';
+        el('mvEmptyDesc').textContent = st.error ? '可点击顶栏「刷新」重试' : '';
       }
       return;
     }
@@ -483,7 +581,8 @@
       metrics[ORDER[i]] = computeMetrics(data, ORDER[i], st.base);
     }
     var two = metrics.two;
-    var events = detectSurges(data, { rvolTh: st.rvolTh, accelTh: st.accelTh, cooldown: st.cooldown });
+    var allEvents = detectSurges(data, { rvolTh: st.rvolTh, accelTh: st.accelTh, cooldown: st.cooldown });
+    var events = detectSurges(data, { rvolTh: st.rvolTh, accelTh: st.accelTh, cooldown: st.cooldown, allowedKeys: st.alertKeys });
     var unread = unreadEvents(events, st.readState, data.trade_date);
     var unreadIds = new Set(unread.map(function (e) { return e.id; }));
 
@@ -517,22 +616,26 @@
     el('mvKpiSplit').textContent = '沪 ' + Math.round(shCur).toLocaleString('en-US') + '亿 · 深 ' + Math.round(szCur).toLocaleString('en-US') + '亿';
 
     var histN = (data.hist_days && data.hist_days.length) || 4;
-    var baseName = st.base === 'yday' ? '昨日同期' : ('近' + histN + '日中位');
-    el('mvKpiBaseLabel').textContent = '较' + baseName;
-    el('mvThBase').textContent = '较' + baseName;
-    el('mvStyleSub').textContent = '较' + baseName + '增减%';
-    el('mvKpiBaseRef').textContent = baseName + ' ' + Math.round(two.baseSame).toLocaleString('en-US') + '亿';
+    var baseFull = baseDisplayName(st.base);
+    var baseShort = baseShortName(st.base);
+    el('mvKpiBaseLabel').textContent = baseFull;
+    el('mvThBaseLabel').textContent = baseShort;
+    el('mvThShareLabel').textContent = '占两市 (' + baseShort + ')';
+    el('mvStyleSub').textContent = baseFull;
+    el('mvKpiBaseRef').textContent = Math.round(two.baseSame).toLocaleString('en-US') + '亿';
 
     el('mvKpiDeltaAmt').innerHTML = esc(fmtSign(two.deltaAmt, '', 0)) + '<span class="mv-kpi-unit">亿</span>';
     var pctEl = el('mvKpiDeltaPct');
     pctEl.textContent = fmtSign(two.deltaPct, '%', 2);
     pctEl.className = 'mv-kpi-pill ' + (two.deltaPct >= 0 ? 'pos' : 'neg');
-    el('mvKpiDeltaSub').textContent = two.deltaPct >= 5 ? '盘中整体温和放量' : (two.deltaPct <= -5 ? '盘中整体缩量运行' : '量能与基准大致持平');
+    var altBase = st.base === 'yday' ? 'med4' : 'yday';
+    var altTwo = computeMetrics(data, 'two', altBase);
+    el('mvKpiDeltaSub').textContent = baseShortName(altBase) + ' ' + fmtSign(altTwo.deltaAmt, '亿', 0) + ' (' + fmtSign(altTwo.deltaPct, '%', 1) + ')';
 
     el('mvKpiPred').textContent = (two.pred / 10000).toFixed(2);
     var predVsYday = two.yFull > 0 ? (two.pred / two.yFull - 1) * 100 : 0;
     el('mvKpiPredSub').textContent = '昨全天 ' + (two.yFull / 10000).toFixed(2) + '万亿 (' + fmtSign(predVsYday, '%', 1) + ') · 权重 ' + (two.medWeight * 100).toFixed(1) + '%';
-    el('mvPredExplain').textContent = '按近' + histN + '日截至 ' + slot + ' 的成交占比中位数 (' + (two.medWeight * 100).toFixed(1) + '%) 折算全天约 ' + (two.pred / 10000).toFixed(2) + ' 万亿；传统线性外推为 ' + (two.predLin / 10000).toFixed(2) + ' 万亿。';
+    el('mvPredExplain').textContent = '按近' + histN + '个历史交易日截至 ' + slot + ' 的成交占比中位数 (' + (two.medWeight * 100).toFixed(1) + '%) 折算全天约 ' + (two.pred / 10000).toFixed(2) + ' 万亿；线性外推 ' + (two.predLin / 10000).toFixed(2) + ' 万亿。';
 
     el('mvKpiRvol').textContent = two.rvol.toFixed(2);
     var rCard = el('mvKpiRhythmCard');
@@ -542,26 +645,46 @@
     if (isSurging) {
       var dir = two.dpct3 >= 0.15 ? 'up' : (two.dpct3 <= -0.15 ? 'down' : 'gold');
       rTag.className = 'mv-tag mv-tag-' + dir;
-      rTag.textContent = dir === 'up' ? '快速放量拉升' : (dir === 'down' ? '快速放量杀跌' : '快速放量分歧');
+      rTag.textContent = dir === 'up' ? '放量拉升' : (dir === 'down' ? '放量杀跌' : '放量分歧');
     } else if (two.rvol >= 1.35) {
       rTag.className = 'mv-tag mv-tag-gold';
-      rTag.textContent = '温和放量';
+      rTag.textContent = '活跃';
     } else {
       rTag.className = 'mv-tag mv-tag-flat';
       rTag.textContent = '平稳';
     }
     el('mvKpiRhythmSub').textContent = '3分 ' + Math.round(two.w3) + '亿 · 环比前5分 ' + two.accel.toFixed(2) + '×';
 
-    // Table
+    // 表头排序态
+    Array.prototype.forEach.call(document.querySelectorAll('#mvTablePanel th[data-sort]'), function (th) {
+      var col = th.dataset.sort;
+      var active = st.sortBy === col;
+      th.classList.toggle('sort-on', active);
+      th.setAttribute('aria-sort', active ? (st.sortDir === 'asc' ? 'ascending' : 'descending') : 'none');
+      var ind = th.querySelector('.mv-sort-ind');
+      if (ind) ind.textContent = active ? (st.sortDir === 'asc' ? '↑' : '↓') : '';
+    });
+    var resetOrderBtn = el('mvResetOrderBtn');
+    if (resetOrderBtn) {
+      var isDefaultCustom = st.sortBy === 'custom' && JSON.stringify(st.customOrder) === JSON.stringify(ORDER);
+      resetOrderBtn.hidden = isDefaultCustom;
+    }
+
+    // Table（支持拖拽自定义顺序 + 点击列头排序）
+    var rowKeys = sortRowKeys(st.customOrder, metrics, st.sortBy, st.sortDir);
     var tbody = el('mvIdxTbody');
-    tbody.innerHTML = ORDER.map(function (k) {
+    tbody.innerHTML = rowKeys.map(function (k) {
       var x = metrics[k];
       var sel = st.selectedKey === k ? ' selected' : '';
       var totCls = k === 'two' ? ' is-total' : '';
+      var dragAttr = k === 'two' ? '' : ' draggable="true"';
+      var grip = k === 'two'
+        ? '<span class="mv-drag-grip fixed" aria-hidden="true"></span>'
+        : '<span class="mv-drag-grip" title="拖动调整顺序" aria-hidden="true">⋮⋮</span>';
       if (!x.available) {
-        return '<tr class="degraded' + sel + '" data-key="' + esc(k) + '">' +
-          '<td><div class="mv-idx-cell"><span class="mv-idx-name">' + esc(x.name) + '</span><span class="mv-idx-meta">' + esc(x.secid) + '</span></div></td>' +
-          '<td colspan="6" style="text-align:center;" class="faint">当前备源暂缺该指数，恢复东财主源后自动补全</td></tr>';
+        return '<tr class="degraded' + sel + '" data-key="' + esc(k) + '"' + dragAttr + '>' +
+          '<td><div class="mv-idx-row">' + grip + '<div class="mv-idx-cell"><span class="mv-idx-name">' + esc(x.name) + '</span><span class="mv-idx-meta">' + esc(x.secid) + '</span></div></div></td>' +
+          '<td colspan="6" style="text-align:center;" class="faint">备源暂缺</td></tr>';
       }
       var pCls = x.pct > 0 ? 'up' : (x.pct < 0 ? 'down' : '');
       var dCls = x.deltaPct >= 8 ? 'gold' : (x.deltaPct < 0 ? 'dim' : '');
@@ -584,11 +707,11 @@
       }
 
       var kBtn = x.can_kline ? '<button type="button" class="mv-kline-link" data-jump="' + esc(k) + '" data-name="' + esc(x.name) + '">K线 ›</button>' : '';
-      return '<tr class="' + totCls + sel + '" data-key="' + esc(k) + '">' +
-        '<td><div class="mv-idx-cell">' +
+      return '<tr class="' + totCls + sel + '" data-key="' + esc(k) + '"' + dragAttr + '>' +
+        '<td><div class="mv-idx-row">' + grip + '<div class="mv-idx-cell">' +
         '<span class="mv-idx-name">' + esc(x.name) + ' <span class="mono ' + pCls + '" style="font-size:12px;">' + esc(fmtSign(x.pct, '%', 2)) + '</span></span>' +
         '<span class="mv-idx-meta">' + esc(x.secid) + (x.price != null ? ' · ' + x.price.toFixed(2) : '') + '</span>' +
-        '</div></td>' +
+        '</div></div></td>' +
         '<td class="mono" style="font-weight:600;">' + esc(fmtYi(x.cur)) + '</td>' +
         '<td><div class="mv-delta-cell"><span class="mv-delta-pct ' + dCls + '">' + esc(fmtSign(x.deltaPct, '%', 1)) + '</span><span class="mv-delta-abs">' + esc(fmtSign(x.deltaAmt, '亿', 0)) + '</span></div></td>' +
         '<td class="mono dim">' + esc(fmtYi(x.pred)) + '</td>' +
@@ -598,8 +721,9 @@
         '</tr>';
     }).join('');
 
-    // Style bars
-    var styleItems = STYLE_ORDER.map(function (k) { return metrics[k]; }).filter(function (x) { return x.available; });
+    // Style bars（顺序与宽基自定义/排序顺序保持一致）
+    var styleKeys = rowKeys.filter(function (k) { return k !== 'two'; });
+    var styleItems = styleKeys.map(function (k) { return metrics[k]; }).filter(function (x) { return x && x.available; });
     var maxAbs = Math.max.apply(null, [20].concat(styleItems.map(function (x) { return Math.abs(x.deltaPct); })));
     el('mvStyleBars').innerHTML = styleItems.map(function (x) {
       var pos = x.deltaPct >= 0;
@@ -627,12 +751,13 @@
     if (markBtn) {
       markBtn.disabled = unread.length === 0;
       markBtn.textContent = unread.length > 0 ? '已读' : '已全部已读';
-      markBtn.title = unread.length > 0 ? '将当前全部放量提醒标记为已读并清零侧边栏角标' : '当前无未读提醒';
+      markBtn.title = unread.length > 0 ? '将当前未读放量提醒标记为已读' : '当前无未读提醒';
     }
+    renderAlertTargetChips();
 
     var feedEl = el('mvFeedList');
     if (!shown.length) {
-      feedEl.innerHTML = '<div class="mv-ev-empty">当前时段无触发放量提醒<br>盘中出现去季节性放量加速时将自动提示</div>';
+      feedEl.innerHTML = '<div class="mv-ev-empty">' + (st.alertKeys.length ? '暂无放量提醒' : '未勾选提醒标的') + '</div>';
     } else {
       feedEl.innerHTML = shown.map(function (e) {
         var tCls = e.dir === 'up' ? 'mv-tag-up' : (e.dir === 'down' ? 'mv-tag-down' : 'mv-tag-gold');
@@ -659,21 +784,33 @@
     // Chart title & dynamic legend
     var curMap = withComposite(data);
     var curObj = curMap[st.selectedKey] || curMap.two;
-    el('mvChartTitle').textContent = curObj.name + ' · ' + (st.chartMode === 'cum' ? '累计量能对比' : '逐分钟成交额');
+    el('mvChartTitle').textContent = curObj.name + ' · 量能走势';
     el('mvResetTwoBtn').hidden = st.selectedKey === 'two';
     el('mvChartSub').textContent = st.selectedKey === 'two'
-      ? '沪深两市合计 · 点击下方宽基行可切图'
-      : (curObj.secid + ' · 较' + baseName + ' ' + fmtSign(metrics[st.selectedKey].deltaPct, '%', 1));
+      ? (baseShort + ' ' + fmtSign(two.deltaPct, '%', 1))
+      : (curObj.secid + ' · ' + baseShort + ' ' + fmtSign(metrics[st.selectedKey].deltaPct, '%', 1));
     var lgEl = el('mvChartLegend');
     if (lgEl) {
-      lgEl.innerHTML = chartLegendItems(st.chartMode, st.base, histN).map(function (it) {
+      lgEl.innerHTML = chartLegendItems(st.chartMode, st.base).map(function (it) {
         return '<span class="mv-lg-item"><span class="' + it.cls + '"></span>' + esc(it.label) + '</span>';
       }).join('');
     }
 
-    drawChart(events);
+    drawChart(allEvents);
   }
 
+  function renderAlertTargetChips() {
+    var box = el('mvAlertTargets');
+    if (!box) return;
+    var active = new Set(st.alertKeys);
+    box.innerHTML = ORDER.map(function (k) {
+      var on = active.has(k);
+      return '<button type="button" class="mv-target-chip' + (on ? ' on' : '') + '" data-alert-key="' + esc(k) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(KEY_LABELS[k] || k) + '</button>';
+    }).join('');
+  }
+
+  // 合图绘制：上区累计量能对比 + 下区逐分钟柱状图（共享全天 241 槽时间轴）；
+  // 下区高度按昨日最高单分柱定标，超高单分柱允许柔和穿透进入上方累计曲线区，既不压扁日常柱也不遮挡曲线。
   function drawChart(events) {
     var canvas = el('mvCanvas');
     if (!canvas || st.view !== 'market' || !st.data || !st.data.available) return;
@@ -690,13 +827,20 @@
     ctx.scale(dpr, dpr);
 
     var W = rect.width, H = rect.height;
-    var pad = { top: 14, right: 16, bottom: 26, left: 56 };
+    var pad = { top: 12, right: 16, bottom: 24, left: 56 };
     var pw = W - pad.left - pad.right;
     var ph = H - pad.top - pad.bottom;
 
     var m = Math.min(st.data.minute_idx || (o.ta.length - 1), o.ta.length - 1);
-    var isCum = st.chartMode === 'cum';
-    var totalSlots = (isCum || m > 120) ? SLOTS.length : 121;
+    var totalSlots = SLOTS.length;  // 始终全天 241 槽（09:30–15:00），午盘后自然推进不截断
+
+    var cumTop = pad.top;
+    var gap = 16;
+    var cumH = Math.round((ph - gap) * 0.61);
+    var cumBot = cumTop + cumH;
+    var minTop = cumBot + gap;
+    var minBot = pad.top + ph;
+    var minH = Math.max(24, minBot - minTop);
 
     var cGold = cssVar('--gold');
     var cGoldSoft = cssVar('--gold-soft');
@@ -708,132 +852,197 @@
     var cDown = cssVar('--down');
     var cPanel = cssVar('--panel');
 
-    var todaySeries = [], ydaySeries = [], medSeries = [];
-    if (isCum) {
-      var ct = 0, cy = 0, cm = 0;
-      for (var i = 0; i < totalSlots; i++) {
-        cy += (o.ya && o.ya[i]) || 0; ydaySeries.push(cy);
-        cm += (o.ma && o.ma[i]) || 0; medSeries.push(cm);
-        if (i <= m) { ct += (o.ta && o.ta[i]) || 0; todaySeries.push(ct); }
-      }
-    } else {
-      for (var j = 0; j < totalSlots; j++) {
-        ydaySeries.push((o.ya && o.ya[j]) || 0);
-        medSeries.push((o.ma && o.ma[j]) || 0);
-        if (j <= m) todaySeries.push((o.ta && o.ta[j]) || 0);
+    var todayCum = [], ydayCum = [], medCum = [];
+    var todayMin = [], ydayMin = [], medMin = [];
+    var ct = 0, cy = 0, cm = 0;
+    for (var i = 0; i < totalSlots; i++) {
+      var yv = (o.ya && o.ya[i]) || 0;
+      var mv = (o.ma && o.ma[i]) || 0;
+      ydayMin.push(yv);
+      medMin.push(mv);
+      cy += yv; ydayCum.push(cy);
+      cm += mv; medCum.push(cm);
+      if (i <= m) {
+        var tv = (o.ta && o.ta[i]) || 0;
+        todayMin.push(tv);
+        ct += tv; todayCum.push(ct);
       }
     }
 
-    var baseSeries = st.base === 'yday' ? ydaySeries : medSeries;
-    var maxVal = 1;
-    todaySeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
-    if (isCum) {
-      ydaySeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
-      medSeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
-    } else {
-      baseSeries.forEach(function (v) { if (v > maxVal) maxVal = v; });
+    var baseCum = st.base === 'yday' ? ydayCum : medCum;
+    var baseMin = st.base === 'yday' ? ydayMin : medMin;
+
+    var maxCum = 1;
+    todayCum.forEach(function (v) { if (v > maxCum) maxCum = v; });
+    ydayCum.forEach(function (v) { if (v > maxCum) maxCum = v; });
+    medCum.forEach(function (v) { if (v > maxCum) maxCum = v; });
+    maxCum *= 1.08;
+
+    // 逐分钟区默认标尺按昨日最高单分柱定标（×1.15），无昨日数据时回落基准/今日最高
+    var ydayMinPeak = 0;
+    ydayMin.forEach(function (v) { if (v > ydayMinPeak) ydayMinPeak = v; });
+    if (ydayMinPeak <= 0) {
+      baseMin.forEach(function (v) { if (v > ydayMinPeak) ydayMinPeak = v; });
     }
-    maxVal *= 1.08;
+    if (ydayMinPeak <= 0) {
+      todayMin.forEach(function (v) { if (v > ydayMinPeak) ydayMinPeak = v; });
+    }
+    var minScaleMax = Math.max(0.5, ydayMinPeak * 1.15);
 
     var xOf = function (idx) { return pad.left + (idx / (totalSlots - 1)) * pw; };
-    var yOf = function (val) { return pad.top + ph - (val / maxVal) * ph; };
+    var yCum = function (val) { return cumTop + cumH - (val / maxCum) * cumH; };
+    var yMin = function (val) { return minBot - (val / minScaleMax) * minH; };
 
+    function fmtAxis(val) {
+      if (val <= 0) return '0亿';
+      if (val >= 10000) return (val / 10000).toFixed(1) + '万';
+      if (val >= 10) return Math.round(val) + '亿';
+      return val.toFixed(1) + '亿';
+    }
+
+    // 网格与 Y 轴刻度（上区累计 + 下区单分）
     ctx.font = '11px ui-monospace, SF Mono, Menlo, monospace';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    for (var s = 0; s <= 4; s++) {
-      var val = (maxVal / 4) * s;
-      var y = yOf(val);
+    for (var s = 0; s <= 3; s++) {
+      var val = (maxCum / 3) * s;
+      var y = yCum(val);
       ctx.strokeStyle = cLine;
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(W - pad.right, y); ctx.stroke();
       ctx.fillStyle = cFaint;
-      var lbl = val >= 10000 ? (val / 10000).toFixed(1) + '万' : Math.round(val) + '亿';
-      ctx.fillText(lbl, pad.left - 8, y);
+      ctx.fillText(fmtAxis(val), pad.left - 8, y);
     }
 
-    var xTicks = totalSlots > 130 ? [0, 60, 120, 180, 240] : [0, 30, 60, 90, 120];
+    // 下区分隔基线与单分刻度（0 与 昨日最高标尺）
+    ctx.strokeStyle = cLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(pad.left, minTop); ctx.lineTo(W - pad.right, minTop); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad.left, minBot); ctx.lineTo(W - pad.right, minBot); ctx.stroke();
+    ctx.fillStyle = cFaint;
+    ctx.fillText(fmtAxis(minScaleMax), pad.left - 8, minTop + 3);
+    ctx.fillText('0亿', pad.left - 8, minBot - 2);
+
+    // 午间分界竖虚线（11:30/13:00）
+    var xNoon = xOf(120);
+    ctx.save();
+    ctx.strokeStyle = cLine;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath(); ctx.moveTo(xNoon, cumTop); ctx.lineTo(xNoon, minBot); ctx.stroke();
+    ctx.restore();
+
+    // X 轴时间刻度（完整全天 09:30 / 10:30 / 11:30-13:00 / 14:00 / 15:00）
+    var xTicks = [
+      [0, '09:30'],
+      [60, '10:30'],
+      [120, '11:30/13:00'],
+      [180, '14:00'],
+      [240, '15:00'],
+    ];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    xTicks.forEach(function (ti) {
+    xTicks.forEach(function (tk) {
       ctx.fillStyle = cFaint;
-      ctx.fillText(SLOTS[ti], xOf(ti), H - 18);
+      ctx.fillText(tk[1], xOf(tk[0]), H - 17);
     });
 
     var keyEvents = (events || []).filter(function (e) { return e.key === st.selectedKey; });
     var surgeSet = new Set(keyEvents.map(function (e) { return e.idx; }));
 
-    if (isCum) {
-      ctx.strokeStyle = cLine2;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      medSeries.forEach(function (v, idx) { idx === 0 ? ctx.moveTo(xOf(idx), yOf(v)) : ctx.lineTo(xOf(idx), yOf(v)); });
-      ctx.stroke();
-
-      ctx.save();
-      ctx.strokeStyle = cDim;
-      ctx.lineWidth = 1.3;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ydaySeries.forEach(function (v, idx) { idx === 0 ? ctx.moveTo(xOf(idx), yOf(v)) : ctx.lineTo(xOf(idx), yOf(v)); });
-      ctx.stroke();
-      ctx.restore();
-
-      ctx.save();
-      ctx.beginPath();
-      for (var k = 0; k <= m; k++) k === 0 ? ctx.moveTo(xOf(k), yOf(todaySeries[k])) : ctx.lineTo(xOf(k), yOf(todaySeries[k]));
-      for (var r = m; r >= 0; r--) ctx.lineTo(xOf(r), yOf(baseSeries[r]));
-      ctx.closePath();
-      ctx.fillStyle = cGoldSoft;
-      ctx.globalAlpha = 0.55;
-      ctx.fill();
-      ctx.restore();
-
-      ctx.strokeStyle = cGold;
-      ctx.lineWidth = 2.2;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      todaySeries.forEach(function (v, idx) { idx === 0 ? ctx.moveTo(xOf(idx), yOf(v)) : ctx.lineTo(xOf(idx), yOf(v)); });
-      ctx.stroke();
-
-      keyEvents.forEach(function (ev) {
-        if (ev.idx <= m) {
-          var cx = xOf(ev.idx), cy = yOf(todaySeries[ev.idx]);
-          ctx.beginPath();
-          ctx.arc(cx, cy, st.highlightIdx === ev.idx ? 5.5 : 3.8, 0, Math.PI * 2);
-          ctx.fillStyle = ev.dir === 'up' ? cUp : (ev.dir === 'down' ? cDown : cGold);
-          ctx.fill();
-          ctx.lineWidth = 1.5;
-          ctx.strokeStyle = cPanel;
-          ctx.stroke();
-        }
-      });
-
-      ctx.beginPath();
-      ctx.arc(xOf(m), yOf(todaySeries[m]), 4, 0, Math.PI * 2);
-      ctx.fillStyle = cGold;
-      ctx.fill();
-    } else {
-      var bw = Math.max(1.5, (pw / totalSlots) * 0.72);
-      for (var b = 0; b <= m; b++) {
-        var bx = xOf(b) - bw / 2;
-        var by = yOf(todaySeries[b]);
-        var bh = Math.max(1, pad.top + ph - by);
-        var isSurgeBar = surgeSet.has(b) || surgeSet.has(b + 1) || surgeSet.has(b + 2);
-        ctx.fillStyle = isSurgeBar ? cGold : cLine2;
-        if (st.highlightIdx !== null && Math.abs(b - st.highlightIdx) <= 1) ctx.fillStyle = cUp;
-        ctx.fillRect(bx, by, bw, bh);
+    // 1) 先画逐分钟柱状图：正常柱在下区，超高柱柔和向上穿透插入上区累计曲线区域（置于曲线底层不遮挡）
+    var bw = Math.max(1.5, (pw / totalSlots) * 0.72);
+    for (var b = 0; b <= m; b++) {
+      var bx = xOf(b) - bw / 2;
+      var rawY = yMin(todayMin[b]);
+      var isSurgeBar = surgeSet.has(b) || surgeSet.has(b + 1) || surgeSet.has(b + 2);
+      var isHl = st.highlightIdx !== null && Math.abs(b - st.highlightIdx) <= 1;
+      var barColor = isHl ? cUp : (isSurgeBar ? cGold : cLine2);
+      if (rawY >= minTop) {
+        var bh = Math.max(1, minBot - rawY);
+        ctx.fillStyle = barColor;
+        ctx.fillRect(bx, rawY, bw, bh);
+      } else {
+        // 下区部分实色画满
+        ctx.fillStyle = barColor;
+        ctx.fillRect(bx, minTop, bw, minBot - minTop);
+        // 超高溢出部分向上穿透进累计区：柔和半透明 + 顶部 2px 实色帽
+        var topY = Math.max(cumTop + 4, rawY);
+        ctx.save();
+        ctx.fillStyle = barColor;
+        ctx.globalAlpha = isHl ? 0.55 : (isSurgeBar ? 0.40 : 0.24);
+        ctx.fillRect(bx, topY, bw, minTop - topY);
+        ctx.globalAlpha = isHl ? 0.95 : (isSurgeBar ? 0.85 : 0.65);
+        ctx.fillRect(bx, topY, bw, 2);
+        ctx.restore();
       }
-      ctx.save();
-      ctx.strokeStyle = cDim;
-      ctx.lineWidth = 1.25;
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      baseSeries.forEach(function (v, idx) { idx === 0 ? ctx.moveTo(xOf(idx), yOf(v)) : ctx.lineTo(xOf(idx), yOf(v)); });
-      ctx.stroke();
-      ctx.restore();
     }
 
+    // 逐分钟基准参考虚线（下区，限制在下区上方少量余量内）
+    ctx.save();
+    ctx.strokeStyle = cDim;
+    ctx.lineWidth = 1.15;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    baseMin.forEach(function (v, idx) {
+      var yy = Math.max(cumTop + 4, yMin(v));
+      idx === 0 ? ctx.moveTo(xOf(idx), yy) : ctx.lineTo(xOf(idx), yy);
+    });
+    ctx.stroke();
+    ctx.restore();
+
+    // 2) 再画上区累计对比曲线（5日对比实线、昨日对标虚线、差额面积、今日累计金线与放量触发点）
+    ctx.strokeStyle = cLine2;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    medCum.forEach(function (v, idx) { idx === 0 ? ctx.moveTo(xOf(idx), yCum(v)) : ctx.lineTo(xOf(idx), yCum(v)); });
+    ctx.stroke();
+
+    ctx.save();
+    ctx.strokeStyle = cDim;
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ydayCum.forEach(function (v, idx) { idx === 0 ? ctx.moveTo(xOf(idx), yCum(v)) : ctx.lineTo(xOf(idx), yCum(v)); });
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.beginPath();
+    for (var k = 0; k <= m; k++) k === 0 ? ctx.moveTo(xOf(k), yCum(todayCum[k])) : ctx.lineTo(xOf(k), yCum(todayCum[k]));
+    for (var r = m; r >= 0; r--) ctx.lineTo(xOf(r), yCum(baseCum[r]));
+    ctx.closePath();
+    ctx.fillStyle = cGoldSoft;
+    ctx.globalAlpha = 0.52;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = cGold;
+    ctx.lineWidth = 2.1;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    todayCum.forEach(function (v, idx) { idx === 0 ? ctx.moveTo(xOf(idx), yCum(v)) : ctx.lineTo(xOf(idx), yCum(v)); });
+    ctx.stroke();
+
+    keyEvents.forEach(function (ev) {
+      if (ev.idx <= m) {
+        var cx = xOf(ev.idx), cy = yCum(todayCum[ev.idx]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, st.highlightIdx === ev.idx ? 5.5 : 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = ev.dir === 'up' ? cUp : (ev.dir === 'down' ? cDown : cGold);
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = cPanel;
+        ctx.stroke();
+      }
+    });
+
+    ctx.beginPath();
+    ctx.arc(xOf(m), yCum(todayCum[m]), 3.8, 0, Math.PI * 2);
+    ctx.fillStyle = cGold;
+    ctx.fill();
+
+    // 贯通上下两区的悬停/高亮垂直引导线
     var guideIdx = st.hoverIdx !== null ? st.hoverIdx : st.highlightIdx;
     if (guideIdx !== null && guideIdx < totalSlots) {
       var gx = xOf(guideIdx);
@@ -841,12 +1050,16 @@
       ctx.strokeStyle = cGold;
       ctx.lineWidth = 1;
       ctx.setLineDash([2, 2]);
-      ctx.beginPath(); ctx.moveTo(gx, pad.top); ctx.lineTo(gx, pad.top + ph); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(gx, cumTop); ctx.lineTo(gx, minBot); ctx.stroke();
       ctx.restore();
     }
 
-    var histN = (st.data.hist_days && st.data.hist_days.length) || 4;
-    canvas._meta = { pad: pad, pw: pw, ph: ph, totalSlots: totalSlots, todaySeries: todaySeries, ydaySeries: ydaySeries, medSeries: medSeries, m: m, isCum: isCum, base: st.base, histN: histN, name: o.name };
+    canvas._meta = {
+      pad: pad, pw: pw, ph: ph, totalSlots: totalSlots,
+      todayCum: todayCum, ydayCum: ydayCum, medCum: medCum,
+      todayMin: todayMin, ydayMin: ydayMin, medMin: medMin,
+      m: m, base: st.base, name: o.name,
+    };
   }
 
   function wireEvents() {
@@ -859,21 +1072,24 @@
     var backBtn = el('mvBackStockBtn');
     if (backBtn) backBtn.addEventListener('click', function () { setView('stock'); });
 
+    function savePrefs() {
+      saveStorage(PREFS_STORAGE_KEY, {
+        rvolTh: st.rvolTh,
+        accelTh: st.accelTh,
+        cooldown: st.cooldown,
+        alertKeys: st.alertKeys,
+        customOrder: st.customOrder,
+        sortBy: st.sortBy,
+        sortDir: st.sortDir,
+      });
+    }
+
     var baseSeg = el('mvBaseSeg');
     if (baseSeg) baseSeg.addEventListener('click', function (e) {
       var b = e.target.closest('button');
       if (!b || !b.dataset.base) return;
       st.base = b.dataset.base;
       baseSeg.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
-      render();
-    });
-
-    var modeSeg = el('mvChartModeSeg');
-    if (modeSeg) modeSeg.addEventListener('click', function (e) {
-      var b = e.target.closest('button');
-      if (!b || !b.dataset.mode) return;
-      st.chartMode = b.dataset.mode;
-      modeSeg.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
       render();
     });
 
@@ -887,22 +1103,101 @@
       render();
     });
 
-    var tbody = el('mvIdxTbody');
-    if (tbody) tbody.addEventListener('click', function (e) {
-      var jump = e.target.closest('.mv-kline-link');
-      if (jump) {
-        e.stopPropagation();
-        var code = jump.dataset.jump, name = jump.dataset.name;
-        setView('stock');
-        if (st.hooks.openCode) st.hooks.openCode(code, name);
-        return;
-      }
-      var tr = e.target.closest('tr');
-      if (!tr || tr.classList.contains('degraded')) return;
-      st.selectedKey = tr.dataset.key;
-      st.highlightIdx = null;
+    var resetOrderBtn = el('mvResetOrderBtn');
+    if (resetOrderBtn) resetOrderBtn.addEventListener('click', function () {
+      st.customOrder = ORDER.slice();
+      st.sortBy = 'custom';
+      st.sortDir = 'desc';
+      savePrefs();
       render();
     });
+
+    var tblPanel = el('mvTablePanel');
+    if (tblPanel) tblPanel.addEventListener('click', function (e) {
+      var th = e.target.closest('th[data-sort]');
+      if (!th) return;
+      var col = th.dataset.sort;
+      if (!SORT_COLS[col]) return;
+      if (st.sortBy !== col) {
+        st.sortBy = col;
+        st.sortDir = 'desc';
+      } else if (st.sortDir === 'desc') {
+        st.sortDir = 'asc';
+      } else {
+        st.sortBy = 'custom';
+        st.sortDir = 'desc';
+      }
+      savePrefs();
+      render();
+    });
+
+    var tbody = el('mvIdxTbody');
+    if (tbody) {
+      tbody.addEventListener('click', function (e) {
+        var jump = e.target.closest('.mv-kline-link');
+        if (jump) {
+          e.stopPropagation();
+          var code = jump.dataset.jump, name = jump.dataset.name;
+          setView('stock');
+          if (st.hooks.openCode) st.hooks.openCode(code, name);
+          return;
+        }
+        var tr = e.target.closest('tr');
+        if (!tr || tr.classList.contains('degraded')) return;
+        st.selectedKey = tr.dataset.key;
+        st.highlightIdx = null;
+        render();
+      });
+      tbody.addEventListener('dragstart', function (e) {
+        var tr = e.target.closest('tr[draggable="true"]');
+        if (!tr) return;
+        st.dragKey = tr.dataset.key;
+        tr.classList.add('dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('text/plain', st.dragKey); } catch (_) {}
+        }
+      });
+      tbody.addEventListener('dragover', function (e) {
+        if (!st.dragKey) return;
+        var tr = e.target.closest('tr[draggable="true"]');
+        if (!tr || tr.dataset.key === st.dragKey) return;
+        e.preventDefault();
+        Array.prototype.forEach.call(tbody.querySelectorAll('tr.drag-over'), function (x) {
+          if (x !== tr) x.classList.remove('drag-over');
+        });
+        tr.classList.add('drag-over');
+      });
+      tbody.addEventListener('dragleave', function (e) {
+        var tr = e.target.closest('tr.drag-over');
+        if (tr && !tr.contains(e.relatedTarget)) tr.classList.remove('drag-over');
+      });
+      tbody.addEventListener('drop', function (e) {
+        if (!st.dragKey) return;
+        var tr = e.target.closest('tr[draggable="true"]');
+        e.preventDefault();
+        var fromKey = st.dragKey;
+        st.dragKey = null;
+        Array.prototype.forEach.call(tbody.querySelectorAll('tr.drag-over, tr.dragging'), function (x) {
+          x.classList.remove('drag-over', 'dragging');
+        });
+        if (!tr || tr.dataset.key === fromKey) return;
+        // 若当前在列排序下拖动，先以当前可见顺序为底再重排，所见即所得
+        var baseOrder = st.sortBy === 'custom'
+          ? st.customOrder
+          : Array.prototype.map.call(tbody.querySelectorAll('tr[data-key]'), function (r) { return r.dataset.key; });
+        st.customOrder = reorderKeys(baseOrder, fromKey, tr.dataset.key);
+        st.sortBy = 'custom';
+        savePrefs();
+        render();
+      });
+      tbody.addEventListener('dragend', function () {
+        st.dragKey = null;
+        Array.prototype.forEach.call(tbody.querySelectorAll('tr.drag-over, tr.dragging'), function (x) {
+          x.classList.remove('drag-over', 'dragging');
+        });
+      });
+    }
 
     var styleBars = el('mvStyleBars');
     if (styleBars) styleBars.addEventListener('click', function (e) {
@@ -925,7 +1220,7 @@
     var markReadBtn = el('mvMarkReadBtn');
     if (markReadBtn) markReadBtn.addEventListener('click', function () {
       if (!st.data) return;
-      var events = detectSurges(st.data, { rvolTh: st.rvolTh, accelTh: st.accelTh, cooldown: st.cooldown });
+      var events = detectSurges(st.data, { rvolTh: st.rvolTh, accelTh: st.accelTh, cooldown: st.cooldown, allowedKeys: st.alertKeys });
       st.readState = markEventsRead(events, st.readState, st.data.trade_date);
       saveStorage(READ_STORAGE_KEY, st.readState);
       render();
@@ -947,9 +1242,19 @@
       threshBtn.classList.toggle('on', !threshBox.hidden);
     });
 
-    function savePrefs() {
-      saveStorage(PREFS_STORAGE_KEY, { rvolTh: st.rvolTh, accelTh: st.accelTh, cooldown: st.cooldown });
-    }
+    var alertBox = el('mvAlertTargets');
+    if (alertBox) alertBox.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-alert-key]');
+      if (!btn) return;
+      var k = btn.dataset.alertKey;
+      if (ORDER.indexOf(k) < 0) return;
+      var idx = st.alertKeys.indexOf(k);
+      if (idx >= 0) st.alertKeys.splice(idx, 1);
+      else st.alertKeys.push(k);
+      savePrefs();
+      render();
+    });
+
     var rvolRange = el('mvRvolRange');
     var accelRange = el('mvAccelRange');
     var coolRange = el('mvCoolRange');
@@ -1001,22 +1306,30 @@
         var idx = Math.max(0, Math.min(meta.totalSlots - 1, Math.round(((x - meta.pad.left) / meta.pw) * (meta.totalSlots - 1))));
         st.hoverIdx = idx;
         var hasToday = idx <= meta.m;
-        var tVal = hasToday ? meta.todaySeries[idx] : null;
-        var yVal = meta.ydaySeries[idx];
-        var mVal = meta.medSeries[idx];
-        var refVal = meta.base === 'yday' ? yVal : mVal;
-        var refLbl = meta.base === 'yday' ? '较昨日差' : ('较近' + (meta.histN || 4) + '日中位');
-        var diff = hasToday ? (tVal - refVal) : null;
-        var dpct = (hasToday && refVal > 0) ? (tVal / refVal - 1) * 100 : null;
+        var tc = hasToday ? meta.todayCum[idx] : null;
+        var yc = meta.ydayCum[idx];
+        var mc = meta.medCum[idx];
+        var refCum = meta.base === 'yday' ? yc : mc;
+        var diffCum = hasToday ? (tc - refCum) : null;
+        var dpctCum = (hasToday && refCum > 0) ? (tc / refCum - 1) * 100 : null;
+        var tm = hasToday ? meta.todayMin[idx] : null;
+        var ym = meta.ydayMin[idx];
+        var mm = meta.medMin[idx];
+        var refShort = baseShortName(meta.base);
         tip.innerHTML =
           '<div class="mv-ct-t">' + esc(SLOTS[idx]) + ' · ' + esc(meta.name) + '</div>' +
-          (hasToday ? '<div class="mv-ct-r"><span>今日' + (meta.isCum ? '累计' : '单分') + '</span><b>' + esc(fmtYi1(tVal)) + '亿</b></div>' : '') +
-          '<div class="mv-ct-r"><span>昨日同期</span><b>' + esc(fmtYi1(yVal)) + '亿</b></div>' +
-          '<div class="mv-ct-r"><span>近' + (meta.histN || 4) + '日中位</span><b>' + esc(fmtYi1(mVal)) + '亿</b></div>' +
-          (hasToday ? '<div class="mv-ct-r"><span>' + esc(refLbl) + '</span><b class="' + (diff >= 0 ? 'gold' : 'dim') + '">' + esc(fmtSign(diff, '亿', 1)) + ' (' + esc(fmtSign(dpct, '%', 1)) + ')</b></div>' : '');
-        var tx = (x > rect.width * 0.62) ? (x - 210) : (x + 14);
+          '<div class="mv-ct-sec">累计</div>' +
+          (hasToday ? '<div class="mv-ct-r"><span>今日累计</span><b>' + esc(fmtYi1(tc)) + '亿</b></div>' : '') +
+          '<div class="mv-ct-r"><span>昨日对标</span><b>' + esc(fmtYi1(yc)) + '亿</b></div>' +
+          '<div class="mv-ct-r"><span>5日对比</span><b>' + esc(fmtYi1(mc)) + '亿</b></div>' +
+          (hasToday ? '<div class="mv-ct-r"><span>较' + esc(refShort) + '</span><b class="' + (diffCum >= 0 ? 'gold' : 'dim') + '">' + esc(fmtSign(diffCum, '亿', 1)) + ' (' + esc(fmtSign(dpctCum, '%', 1)) + ')</b></div>' : '') +
+          '<div class="mv-ct-sec">单分钟</div>' +
+          (hasToday ? '<div class="mv-ct-r"><span>今日单分</span><b>' + esc(fmtYi1(tm)) + '亿</b></div>' : '') +
+          '<div class="mv-ct-r"><span>昨日单分</span><b>' + esc(fmtYi1(ym)) + '亿</b></div>' +
+          '<div class="mv-ct-r"><span>5日单分</span><b>' + esc(fmtYi1(mm)) + '亿</b></div>';
+        var tx = (x > rect.width * 0.62) ? (x - 222) : (x + 14);
         tip.style.left = Math.max(8, tx) + 'px';
-        tip.style.top = '18px';
+        tip.style.top = '14px';
         tip.classList.add('on');
         drawChart(detectSurges(st.data, { rvolTh: st.rvolTh, accelTh: st.accelTh, cooldown: st.cooldown }));
       });
@@ -1066,6 +1379,10 @@
         if (savedPrefs.rvolTh >= 1.3 && savedPrefs.rvolTh <= 2.8) st.rvolTh = savedPrefs.rvolTh;
         if (savedPrefs.accelTh >= 1.15 && savedPrefs.accelTh <= 2.2) st.accelTh = savedPrefs.accelTh;
         if (savedPrefs.cooldown >= 2 && savedPrefs.cooldown <= 10) st.cooldown = savedPrefs.cooldown;
+        if (Array.isArray(savedPrefs.alertKeys)) st.alertKeys = normalizeAlertKeys(savedPrefs.alertKeys);
+        if (Array.isArray(savedPrefs.customOrder)) st.customOrder = normalizeOrder(savedPrefs.customOrder);
+        if (savedPrefs.sortBy === 'custom' || SORT_COLS[savedPrefs.sortBy]) st.sortBy = savedPrefs.sortBy;
+        if (savedPrefs.sortDir === 'asc' || savedPrefs.sortDir === 'desc') st.sortDir = savedPrefs.sortDir;
       }
       wireEvents();
       if (typeof location !== 'undefined' && location.hash === '#market') {
@@ -1077,6 +1394,7 @@
     onSession: function (info) {
       var prevKnown = st.sessionKnown;
       var prevDemo = st.demo;
+      var prevCnOpen = st.cnOpen;
       st.sessionKnown = true;
       st.demo = !!(info && info.demo);
       st.cnOpen = !!(info && info.cnOpen);
@@ -1084,7 +1402,8 @@
         render();
         return;
       }
-      if (!prevKnown || prevDemo || (!st.data && st.view === 'market')) {
+      if (!prevKnown || prevDemo || (!prevCnOpen && st.cnOpen) || (!st.data && st.view === 'market')) {
+        st.countdown = 10;
         fetchData(false);
       } else {
         render();

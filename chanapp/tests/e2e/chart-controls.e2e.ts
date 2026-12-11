@@ -214,6 +214,17 @@ test('donchian toggle shows the pinned sample channel and rule-state card, ignor
     return [charts.dcEntry, charts.dcExit, charts.dcStop].filter(function (s) {
       return s.options().visible && s.data().length > 0; }).length;
   };
+  window.__dcColors = function () {
+    var css = getComputedStyle(document.documentElement);
+    return {
+      entry: charts.dcEntry.options().color,
+      exit: charts.dcExit.options().color,
+      stop: charts.dcStop.options().color,
+      tokenLine: css.getPropertyValue('--dc-line').trim(),
+      tokenAccent: css.getPropertyValue('--dc').trim(),
+      tokenStop: css.getPropertyValue('--dc-stop').trim(),
+    };
+  };
   window.__dcStop = function () { return charts.dcOverlay._data && charts.dcOverlay._data.stop; };
   window.__dcStopAt = function (t) {
     var p = charts.dcStop.data().filter(function (d) { return d.time === t; })[0];
@@ -278,6 +289,11 @@ test('donchian toggle shows the pinned sample channel and rule-state card, ignor
   // Entry and exit lines, plus the stop lines of the closed close-mode trades; no stop dash past the last bar
   // while flat. The next-bar dashes and markers are on the overlay.
   expect(await dcLines()).toBe(3);
+  const colors = await browser.evaluate(() => window.__dcColors());
+  expect(colors.entry).toBe(colors.tokenLine);
+  expect(colors.exit).toBe(colors.tokenLine);
+  expect(colors.entry).not.toBe(colors.tokenAccent);
+  expect(colors.stop).toBe(colors.tokenStop);
   expect(await browser.evaluate(() => window.__dcStop())).toBeNull();
   await expect.poll(dcInk).toBeGreaterThan(0);
   // A closed trade keeps its own stop line: bought on the 2026-01-30 close 648.2329 with Wilder N(20) 32.5101

@@ -96,24 +96,49 @@ const dTc = makeSampleData({ source: 'tencent' });
 assert.equal(mv.computeMetrics(dTc, 'csi932000', 'yday').available, false);
 assert.equal(mv.computeMetrics(dTc, 'two', 'yday').available, true);
 
-// 4. 动态图例随图表模式与对比基准切换
-const lgCum = mv.chartLegendItems('cum', 'yday', 4);
-assert.deepEqual(lgCum.map(x => x.label), ['今日累计', '昨日同期', '近4日中位', '短时放量触发点']);
-const lgMinYday = mv.chartLegendItems('min', 'yday', 4);
-assert.deepEqual(lgMinYday.map(x => x.label), ['今日每分钟', '短时放量窗口', '昨日同期']);
-assert.equal(lgMinYday[0].cls, 'mv-lg-bar');
-assert.equal(lgMinYday[1].cls, 'mv-lg-bar surge');
-const lgMinMed = mv.chartLegendItems('min', 'med4', 4);
-assert.deepEqual(lgMinMed.map(x => x.label), ['今日每分钟', '短时放量窗口', '近4日中位']);
+// 4. 合并图图例、基准命名、排序与提醒标的过滤
+const lgCombo = mv.chartLegendItems('combo', 'yday');
+assert.deepEqual(lgCombo.map(x => x.label), ['今日累计', '昨日对标', '5日对比', '今日单分', '短时放量', '放量触发']);
+assert.equal(mv.baseDisplayName('yday'), '昨日成交对标');
+assert.equal(mv.baseDisplayName('med4'), '5日成交对比');
 
-// 5. HTML 结构、控件归属与夜间主题滚动条契约
-for (const id of ['sbNav', 'navStock', 'navMarket', 'navSurgeCount', 'mvHeader', 'marketView', 'mvChartPanel', 'mvChartModeSeg', 'mvChartLegend', 'mvResetTwoBtn', 'mvMarkReadBtn', 'ftMarketTicker', 'metaBar']) {
+// 拖拽自定义顺序：两市始终置顶，其余宽基按拖拽重排
+const reordered = mv.reorderKeys(mv.ORDER, 'sz399006', 'sh000016');
+assert.equal(reordered[0], 'two', '两市合计行必须固定首行');
+assert.equal(reordered[1], 'sz399006', '创业板指应移至上证50位置');
+assert.equal(reordered[2], 'sh000016');
+
+// 点击表头按列排序：可用宽基按成交额降序/升序，不可用行沉底
+const metricsMap = {
+  two: { key: 'two', available: true, cur: 10000, deltaPct: 5, pred: 20000, rvol: 1.2 },
+  sh000016: { key: 'sh000016', available: true, cur: 800, deltaPct: -2, pred: 1600, rvol: 0.9 },
+  sh000300: { key: 'sh000300', available: true, cur: 3200, deltaPct: 8, pred: 6400, rvol: 1.5 },
+  sh000688: { key: 'sh000688', available: true, cur: 1100, deltaPct: 18, pred: 2200, rvol: 2.3 },
+  sh000852: { key: 'sh000852', available: true, cur: 2100, deltaPct: 11, pred: 4200, rvol: 1.7 },
+  csi932000: { key: 'csi932000', available: false },
+  sz399006: { key: 'sz399006', available: true, cur: 2600, deltaPct: 14, pred: 5200, rvol: 1.9 },
+};
+const byCurDesc = mv.sortRowKeys(mv.ORDER, metricsMap, 'cur', 'desc');
+assert.deepEqual(byCurDesc, ['two', 'sh000300', 'sz399006', 'sh000852', 'sh000688', 'sh000016', 'csi932000'], '按成交额降序且不可用沉底');
+const byRvolAsc = mv.sortRowKeys(mv.ORDER, metricsMap, 'rvol', 'asc');
+assert.deepEqual(byRvolAsc, ['two', 'sh000016', 'sh000300', 'sh000852', 'sz399006', 'sh000688', 'csi932000'], '按 RVOL 升序且不可用沉底');
+
+// 提醒标的筛选：只勾选两市时，科创50放量不进入提醒流
+const onlyTwo = mv.detectSurges(d1, { rvolTh: 1.8, accelTh: 1.45, cooldown: 5, allowedKeys: ['two'] });
+assert.ok(onlyTwo.every(e => e.key === 'two'), '未勾选的科创50不应产生提醒');
+const onlyKc = mv.detectSurges(d1, { rvolTh: 1.8, accelTh: 1.45, cooldown: 5, allowedKeys: ['sh000688'] });
+assert.equal(onlyKc.length, 1);
+assert.equal(onlyKc[0].key, 'sh000688');
+assert.deepEqual(mv.normalizeAlertKeys([]), [], '允许全部取消勾选');
+assert.deepEqual(mv.normalizeAlertKeys(null), mv.ORDER, '缺失配置时默认全选');
+
+// 5. HTML 结构、文案清理与夜间主题滚动条契约
+for (const id of ['sbNav', 'navStock', 'navMarket', 'navSurgeCount', 'mvHeader', 'marketView', 'mvChartPanel', 'mvChartLegend', 'mvResetTwoBtn', 'mvResetOrderBtn', 'mvAlertTargets', 'mvMarkReadBtn', 'ftMarketTicker', 'metaBar']) {
   assert.match(html, new RegExp('id="' + id + '"'), 'index.html 必须包含 #' + id);
 }
-const headerBlock = html.slice(html.indexOf('id="mvHeader"'), html.indexOf('id="themeBtn"'));
-assert.ok(!headerBlock.includes('id="mvChartModeSeg"'), '累计/逐分钟切换应放在图表卡片内而非顶栏');
-const chartBlock = html.slice(html.indexOf('id="mvChartPanel"'), html.indexOf('id="mvStylePanel"'));
-assert.ok(chartBlock.includes('id="mvChartModeSeg"'), '累计/逐分钟切换必须位于图表卡片内');
+assert.ok(!html.includes('同源比同源'), '冗余功能描述词应已清理');
+assert.ok(!html.includes('点击下方宽基行可切图'), '操作引导副标应已清理');
+assert.ok(html.includes('昨日成交对标') && html.includes('5日成交对比'), '基准按钮应采用清晰命名');
 assert.match(html, /\.soft-btn\[hidden\]\s*\{\s*display:\s*none;\s*\}/, 'hidden 的 .soft-btn（如回到沪深两市）必须真正隐藏');
 assert.match(html, /color-scheme:\s*dark/, '夜间主题必须声明 color-scheme: dark');
 assert.match(html, /<script src="\/market_volume\.js"><\/script>/, 'index.html 必须引入 market_volume.js');

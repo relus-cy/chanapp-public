@@ -36,7 +36,7 @@
     p.upA = hexA(up, .45); p.downA = hexA(down, .45); p.goldA = hexA(gold, .55);
     p.zsFill = hexA(gold, chart.zsFillA); p.zsLine = hexA(gold, chart.zsLineA);
     p.ma = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (i) { return v('--ma-' + i); });   // 均线色位 0–9
-    p.dc = v('--dc'); p.dcStop = v('--dc-stop');
+    p.dc = v('--dc'); p.dcLine = v('--dc-line'); p.dcStop = v('--dc-stop');
     return p;
   }
 
@@ -921,7 +921,7 @@
             ctx.strokeStyle = color;
             ctx.beginPath(); ctx.moveTo(lastX, y); ctx.lineTo(lastX + span, y); ctx.stroke();
           };
-          dash(d.next.entry, P.dc); dash(d.next.exit, P.dc);
+          dash(d.next.entry, P.dcLine); dash(d.next.exit, P.dcLine);
           // 规则持有时止损也向右延伸一格：最后一根刚入场时止损线只有一个点，阶梯线画不出来
           dash(d.stop, P.dcStop);
           ctx.setLineDash([]);
@@ -1804,8 +1804,8 @@
     var mode = dc ? (dc.modes || {})[dcSettings.mode] || {} : {};
     dcIndex = {};
     if (dc) dc.rows.forEach(function (r, i) { dcIndex[r.time] = i; });
-    c.dcEntry.applyOptions({ color: P.dc, visible: !!dc });
-    c.dcExit.applyOptions({ color: P.dc, visible: !!dc });
+    c.dcEntry.applyOptions({ color: P.dcLine, visible: !!dc });
+    c.dcExit.applyOptions({ color: P.dcLine, visible: !!dc });
     c.dcStop.applyOptions({ color: P.dcStop, visible: !!dc });
     c.dcEntry.setData(dc ? chanDonchian.lineData(dc.rows, 'entry', toTime) : []);
     c.dcExit.setData(dc ? chanDonchian.lineData(dc.rows, 'exit', toTime) : []);
@@ -3330,7 +3330,7 @@
   // demo 下两个同时可见的窗口之间不互相同步勾选（无轮询的代价），回到前台或图表被拒时同步。
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
-    if (sessionDemo) refreshSession(true);
+    refreshSession(sessionDemo);
     if (!periodSaving) loadPeriodPrefs({sync: true});
     if (typeof drawCtl !== 'undefined' && drawCtl) drawCtl.reload();   // 其他设备可能改过画线；60 秒刷新不重读
   });
