@@ -83,13 +83,24 @@ function sidebarEnv(saved, width) {
   assert.equal(env.store['chanapp-sidebar'], 'rail');
 }
 
-// 宽屏浮动展开（悬停）时缩到窄窗：临时浮层收起
+// 宽屏临时浮层（搜索钮打开）时缩到窄窗：临时浮层收起；宽窄窗快捷键 '[' 各自遵守断点语义
 {
   const env = sidebarEnv('rail', 1440);
-  env.listeners['sidebar:mousemove']();
+  env.listeners['wlRailBtn:click']();
   assert.deepEqual(env.classes(), ['sb-open']);
   env.resize(820);
   assert.deepEqual(env.classes(), ['sb-rail'], '跨断点收起临时浮层');
   assert.equal(env.store['chanapp-sidebar'], 'rail');
+  // 窄窗按 '[' 开关抽屉，不改宽屏偏好
+  env.listeners['doc:keydown']({ key: '[', target: { tagName: 'BODY' } });
+  assert.deepEqual(env.classes(), ['sb-open'], "窄窗按 '[' 打开抽屉");
+  assert.equal(env.store['chanapp-sidebar'], 'rail', '窄窗开合不改写宽屏偏好');
+  env.listeners['doc:keydown']({ key: '[', target: { tagName: 'BODY' } });
+  assert.deepEqual(env.classes(), ['sb-rail'], "窄窗再按 '[' 收起抽屉");
+  // 回宽屏按 '[' 直接固定展开并写入偏好
+  env.resize(1440);
+  env.listeners['doc:keydown']({ key: '[', target: { tagName: 'BODY' } });
+  assert.deepEqual(env.classes(), [], "宽屏按 '[' 固定展开");
+  assert.equal(env.store['chanapp-sidebar'], 'pinned');
 }
 console.log('sidebar breakpoint checks passed');

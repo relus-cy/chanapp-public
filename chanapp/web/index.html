@@ -216,7 +216,7 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   main { flex: 1; display: flex; min-height: 0; }
 
   /* ---------- watchlist ---------- */
-  /* ---------- 侧边栏（Chrome 垂直标签式三态：pinned 固定展开 / open 浮动展开 / rail 窄栏） ---------- */
+  /* ---------- 侧边栏（三态：pinned 固定展开 / open 临时浮层 / rail 窄栏） ---------- */
   /* 侧栏内容一次完成布局；外壳通过裁切揭示，过渡期间不重新排版。 */
   #page {
     flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
@@ -257,7 +257,7 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
      占位层内再放 rail 版内容（visibility 显隐与槽位同机制）：.wl-head 槽位叠放自选计数，
      #wlForm 槽位叠放搜索/添加钮；两份内容互斥显隐，槽位总高两态不变。 */
   body.sb-rail .wl-head { visibility: hidden; }
-  /* 保留控件占位：展开时控件不能盖住窄栏中正被悬停的股票。 */
+  /* 保留控件占位：临时浮层展开时自选列表不上下跳动。 */
   body.sb-rail #wlForm { visibility: hidden; pointer-events: none; }
   #wlForm { width: calc(var(--expanded-width) - 1px); }
   .wl-head, #wlForm { position: relative; }
@@ -1364,7 +1364,7 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
       <div class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12.5" r="5.6"/><ellipse cx="12" cy="12.5" rx="10.6" ry="3.5" transform="rotate(-16 12 12.5)"/><path d="M19.6 3.4l.55 1.45 1.45.55-1.45.55-.55 1.45-.55-1.45-1.45-.55 1.45-.55z" fill="currentColor" stroke="none"/></svg></div>
       <div class="brand-copy"><div class="brand-title">chanapp</div><div class="brand-caption">缠论结构 · 投研工作台</div></div>
     </div>
-    <button id="sidebarPin" class="sb-btn" aria-label="固定展开侧边栏" aria-pressed="true" title="固定展开（取消固定则收为窄栏）">
+    <button id="sidebarPin" class="sb-btn" aria-label="固定展开侧边栏" aria-pressed="true" title="收起为窄栏（[）">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/><g class="sb-chev"><path d="M16.5 9l-3 3 3 3"/></g></svg>
     </button>
   </div>

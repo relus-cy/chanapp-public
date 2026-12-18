@@ -166,6 +166,7 @@
       var div = document.createElement('div');
       div.dataset.code = w.code;
       div.className = 'item' + (w.code === state.code ? ' active' : '');
+      div.title = w.name + ' ' + w.code;
       if (recentMode) {
         var watched = isWatched(w.code);
         div.innerHTML = '<div class="row"><span>' + esc(w.name) +
@@ -3335,11 +3336,7 @@
     if (typeof drawCtl !== 'undefined' && drawCtl) drawCtl.reload();   // 其他设备可能改过画线；60 秒刷新不重读
   });
 
-  // ---------- 侧边栏（Codex 客户端式：pinned 固定展开 / rail 窄栏；窄栏悬停或聚焦自动浮动展开，移开收回） ----------
-
-  var hoverOpen = false;      /* 当前 open 是否由悬停触发（决定移开时是否自动收回） */
-  var suppressHover = false;  /* 主动收回后鼠标仍在栏内：先移出一次才允许再次悬停展开 */
-  var focusMute = false;      /* 程序化焦点迁移期间抑制 focusin 重开（迁移目标在栏内，focus 会冒泡 focusin） */
+  // ---------- 侧边栏（pinned 固定展开 / rail 窄栏；显式点击或快捷键切换，窄栏搜索与窄窗抽屉使用临时浮层 open） ----------
 
   /* 展开文字编排：窄栏与展开逐行等高（CSS 不变量），进入展开态时给文字交错淡入。
      级联延迟逐行 12ms 封顶 60ms；row2 由 CSS 再延迟 90ms；reduced-motion 整体跳过。 */
@@ -3382,11 +3379,9 @@
     var prev = sbMode(), narrow = narrowViewport();
     /* 窄窗没有固定展开：按打开的抽屉处理，仍可点外部/Esc 关闭 */
     if (narrow && mode === 'pinned') mode = 'open';
-    if (mode !== 'open') hoverOpen = false;
-    if (mode === 'rail' && prev !== 'rail') suppressHover = el('sidebar').matches(':hover');
     document.body.classList.toggle('sb-rail', mode === 'rail');
     document.body.classList.toggle('sb-open', mode === 'open');
-    /* 窄栏 → 展开（悬停/图钉/快捷键同路）：文字交错淡入；几何等高保证无任何纵向位移 */
+    /* 窄栏 → 展开（搜索钮/图钉/快捷键同路）：文字交错淡入；几何等高保证无任何纵向位移 */
     if (prev === 'rail' && mode !== 'rail') playSidebarEnter();
     /* open 是临时浮层，宽窗只持久化 pinned / rail；兼容旧键值 expanded / collapsed */
     if (!narrow) savePref(mode === 'pinned' ? 'pinned' : 'rail');
@@ -3394,12 +3389,10 @@
     var pin = el('sidebarPin');
     pin.classList.toggle('on', pinned);
     pin.setAttribute('aria-pressed', pinned ? 'true' : 'false');
-    pin.title = pinned ? '取消固定（收为窄栏）' : '固定展开侧边栏';
-    /* 收回窄栏时迁移焦点：窄窗窄栏整条隐藏，焦点迁到顶栏展开钮；宽窗迁到钉按钮 */
+    pin.title = pinned ? '收起为窄栏（[）' : '展开侧边栏（[）';
+    /* 收回窄栏时迁移焦点：窄窗窄栏整条隐藏，焦点迁到顶栏展开钮；宽窗迁到收起/展开钮 */
     if (mode === 'rail' && prev !== 'rail' && el('sidebar').contains(document.activeElement)) {
-      focusMute = true;
       (narrow ? el('sidebarExpand') : pin).focus({preventScroll: true});
-      focusMute = false;
     }
   }
 
@@ -3413,7 +3406,8 @@
     setSidebar(narrowViewport() ? 'rail' : (sbPref || 'pinned'));
   }
 
-  function toggleSidebar() { setSidebar(sbMode() === 'rail' ? 'open' : 'rail'); }
+  /* 宽窗：固定展开 ↔ 窄栏（若当前在搜索临时浮层，收回窄栏）；窄窗：抽屉开合（setSidebar 自动映射 pinned → open） */
+  function toggleSidebar() { setSidebar(sbMode() === 'rail' ? 'pinned' : 'rail'); }
 
   function initSidebar() {
     sbNarrow = window.matchMedia('(max-width: 1100px)');
@@ -3434,57 +3428,26 @@
       setSidebar(sbMode() === 'pinned' ? 'rail' : 'pinned');
     });
     el('sidebarExpand').addEventListener('click', toggleSidebar);
-    /* 窄栏悬停自动浮动展开，移开自动收回（仅悬停触发的 open 才随鼠标收回） */
-    el('sidebar').addEventListener('mousemove', function () {
-      if (sbMode() !== 'rail' || suppressHover) return;
-      setSidebar('open');
-      hoverOpen = true;
-    });
-    el('sidebar').addEventListener('mouseleave', function () {
-      suppressHover = false;
-      if (hoverOpen && sbMode() === 'open') setSidebar('rail');
-    });
-    /* 键盘可达性：焦点进入窄栏同样展开；非悬停展开时焦点离开即收回 */
-    el('sidebar').addEventListener('focusin', function () {
-      if (focusMute) return;
-      if (sbMode() === 'rail') setSidebar('open');
-    });
-    el('sidebar').addEventListener('focusout', function (ev) {
-      if (sbMode() !== 'open' || hoverOpen) return;
-      if (ev.relatedTarget && el('sidebar').contains(ev.relatedTarget)) return;
-      setSidebar('rail');
-    });
     document.addEventListener('keydown', function (ev) {
       var tag = ev.target && ev.target.tagName || '';
-      if (ev.key === '[' && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag) && !(ev.target && ev.target.isContentEditable)) {
+      if (ev.key === '[' && !ev.metaKey && !ev.ctrlKey && !ev.altKey &&
+          !/^(INPUT|TEXTAREA|SELECT)$/.test(tag) && !(ev.target && ev.target.isContentEditable)) {
         toggleSidebar();
       }
       if (ev.key === 'Escape' && sbMode() === 'open') { setSidebar('rail'); ev.stopImmediatePropagation(); }
     });
-    /* 浮动展开时点外部收回窄栏；固定展开不自动收回 */
+    /* 临时浮层时点外部收回窄栏；固定展开不自动收回 */
     document.addEventListener('mousedown', function (ev) {
       if (sbMode() !== 'open') return;
       if (ev.target.closest && (ev.target.closest('#sidebar') || ev.target.closest('#sidebarExpand'))) return;
       setSidebar('rail');
     });
-    /* 窄栏空档填充钮：展开浮动层并把焦点交给搜索输入框（focusin 会冒泡，迁移期间抑制重开判断） */
+    /* 窄栏搜索钮：展开临时浮层并把焦点交给搜索输入框 */
     el('wlRailBtn').addEventListener('click', function () {
-      suppressHover = false;
       setSidebar('open');
       var input = el('wlForm').querySelector('input');
-      if (input) { focusMute = true; input.focus({preventScroll: true}); focusMute = false; }
+      if (input) input.focus({preventScroll: true});
     });
-    /* 标签页切换/窗口失焦不派发鼠标事件，悬停展开态会悬置：显式收回窄栏并复位悬停抑制，
-       指针仍在栏上时回来移动鼠标即可再次展开（新交互回合） */
-    function reclaimHoverOpen() {
-      if (sbMode() !== 'open') return;
-      setSidebar('rail');
-      suppressHover = false;
-    }
-    document.addEventListener('visibilitychange', function () {
-      if (document.hidden) reclaimHoverOpen();
-    });
-    window.addEventListener('blur', reclaimHoverOpen);
   }
 
   // ---------- 初始化 ----------

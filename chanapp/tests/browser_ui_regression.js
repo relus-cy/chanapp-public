@@ -204,7 +204,7 @@ async page => {
   await page.locator('.freq [data-freq="day"]').click();
   await waitForChart();
 
-  // Exercise the real pointer path through the rail margin, with and without quotes.
+  // Verify collapsed rail stays calm on hover and keeps identical row geometry across explicit reveal.
   const originalItems = items.slice();
   const hoverMeasurements = [];
   const settleSidebar = () => page.locator('#sidebar').evaluate(async node => {
@@ -238,8 +238,14 @@ async page => {
           return {code: row.dataset.code, top: r.top, y: (r.top + r.bottom) / 2, scroll: g.scrollTop,
             railHeight: row.getBoundingClientRect().height};
         }, position);
-        // Record the event boundary as well as every painted frame. Final alignment alone
-        // misses a layout jump followed by a delayed scroll correction.
+        // Hovering over the collapsed rail must NOT auto-expand the sidebar.
+        await page.mouse.move(90, before.y);
+        if (edge) await page.mouse.move(86, before.y);
+        await page.mouse.move(44, before.y);
+        await page.waitForTimeout(80);
+        check(await page.evaluate(() => document.body.classList.contains('sb-rail') && !document.body.classList.contains('sb-open')),
+          'hovering collapsed rail must not auto-expand: ' + JSON.stringify({count, quotesReady, edge, position}));
+        // Explicit reveal via rail search button must preserve row alignment without vertical drift.
         await page.evaluate(({code, top}) => {
           const sidebar = document.getElementById('sidebar');
           const row = [...sidebar.querySelectorAll('.item')].find(n => n.dataset.code === code);
@@ -249,7 +255,7 @@ async page => {
             window.__hoverMotion.push({phase, drift: row.getBoundingClientRect().top - top,
               width: group.getBoundingClientRect().width, horizontalOverflow: group.scrollWidth > group.clientWidth});
           };
-          sidebar.addEventListener('mousemove', () => {
+          document.getElementById('wlRailBtn').addEventListener('click', () => {
             sample('event-end');
             let finished = false;
             Promise.all(sidebar.getAnimations().map(a => a.finished.catch(() => {}))).then(() => { finished = true; });
@@ -259,17 +265,16 @@ async page => {
             });
           }, {once: true});
         }, before);
-        await page.mouse.move(90, before.y);
-        if (edge) await page.mouse.move(86, before.y);
-        await page.mouse.move(70, before.y);
+        await page.locator('#wlRailBtn').click();
+        await page.waitForFunction(() => document.body.classList.contains('sb-open'));
         await settleSidebar();
         const motion = await page.evaluate(async () => { await window.__hoverMotionDone; return window.__hoverMotion; });
         check(motion.length >= 2 && motion.every(frame => Math.abs(frame.drift) <= 1),
-          'hover must be aligned before paint and throughout reveal: ' + JSON.stringify({count, quotesReady, edge, motion}));
+          'explicit reveal must stay aligned before paint and throughout reveal: ' + JSON.stringify({count, quotesReady, edge, motion}));
         check(motion.every(frame => !frame.horizontalOverflow && Math.abs(frame.width - motion[0].width) <= 1),
-          'hover content must have a stable width without horizontal scrolling: ' + JSON.stringify({count, motion}));
+          'revealed sidebar must have a stable width without horizontal scrolling: ' + JSON.stringify({count, motion}));
         const formWithin = await page.locator('#wlForm').evaluate(e => e.getBoundingClientRect().bottom <= innerHeight);
-        check(formWithin, 'deep scroll compensation pushes add form out of sidebar: ' + count);
+        check(formWithin, 'deep scroll keeps add form within sidebar: ' + count);
         // 逐行等高契约的实测端：rail 态与展开态同一行总高差 ≤1px（含空报价行盒）。
         const openHeight = await page.evaluate(code => {
           const row = [...document.querySelectorAll('#wlItems .item')].find(n => n.dataset.code === code);
@@ -281,12 +286,13 @@ async page => {
           code: document.elementFromPoint(70, y)?.closest('.item')?.dataset.code,
           scroll: document.querySelector('.sb-group').scrollTop,
         }), before.y);
-        check(after.code === before.code, 'hover changes stock under pointer: ' + JSON.stringify({count, quotesReady, edge, before, after}));
-        await page.mouse.move(500, before.y);
+        check(after.code === before.code, 'reveal changes stock at vertical coordinate: ' + JSON.stringify({count, quotesReady, edge, before, after}));
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => document.body.classList.contains('sb-rail'));
         await settleSidebar();
         const closed = await page.locator('.sb-group').evaluate(g => ({scroll: g.scrollTop, pad: g.style.paddingBottom}));
         check(Math.abs(closed.scroll - before.scroll) <= 1 && closed.pad === '',
-          'hover round-trip changes scroll: ' + JSON.stringify({count, quotesReady, edge, before, closed}));
+          'reveal round-trip changes scroll: ' + JSON.stringify({count, quotesReady, edge, before, closed}));
         hoverMeasurements.push({count, quotesReady, edge, position, code: before.code, matched: after.code === before.code, scrollDelta: closed.scroll - before.scroll,
           railHeight: before.railHeight, openHeight});
       }
@@ -447,8 +453,11 @@ async page => {
   check(railLayout.countVisible === 'hidden', 'expanded count must stay hidden inside its slot in rail');
   await page.hover('#chart');
   await page.hover('#sidebar .sb-top');
+  await page.waitForTimeout(80);
+  check((await page.locator('body.sb-rail').count()) === 1, 'hovering rail keeps sidebar collapsed');
+  await page.locator('#wlRailBtn').click();
   await page.waitForFunction(() => document.body.classList.contains('sb-open'));
-  check(await page.locator('#wlForm').isVisible(), 'hover expands the floating sidebar');
+  check(await page.locator('#wlForm').isVisible(), 'rail search button opens the temporary floating sidebar');
   const floatLayout = await page.evaluate(() => ({
     pageMargin: parseFloat(getComputedStyle(document.getElementById('page')).marginLeft),
     railBtnVisible: getComputedStyle(document.getElementById('wlRailBtn')).visibility,
@@ -539,7 +548,7 @@ async page => {
   await page.locator('#cardsCount').filter({hasText: '1/3'}).waitFor();
   await page.hover('#chart');
   await page.waitForFunction(() => document.body.classList.contains('sb-rail'));
-  await page.hover('#sidebar .sb-top');
+  await page.locator('#wlRailBtn').click();
   await page.waitForFunction(() => document.body.classList.contains('sb-open'));
   const calm = await page.evaluate(() => ({
     animIn: document.body.classList.contains('sb-anim-in'),
@@ -557,7 +566,7 @@ async page => {
   await page.setViewportSize({width: 1440, height: 900});
   await page.hover('#chart');
   await page.waitForFunction(() => document.body.classList.contains('sb-rail'));
-  await page.hover('#sidebar .sb-top');
+  await page.locator('#wlRailBtn').click();
   await page.waitForFunction(() => document.body.classList.contains('sb-open'));
   for (let remaining = 2; remaining > 0; remaining--) {
     await page.locator('#wlItems .item').first().hover();
@@ -577,10 +586,9 @@ async page => {
   check(viewPosts.length === views0 + 1 && viewPosts[viewPosts.length - 1].code === 'sh000001', 'search pick records one view: ' + JSON.stringify(viewPosts));
   check(mutations.length === mut0, 'search pick must not write the watchlist: ' + JSON.stringify(mutations));
   check(await page.locator('#trackBtn').isVisible(), 'viewed code is still unwatched');
-  // 候选行的「加自选」是显式加入：写自选、不再记查看（打开后浮动侧栏已收回，先悬停展开）
+  // 候选行的「加自选」是显式加入：写自选、不再记查看（打开后浮动侧栏已收回，点窄栏搜索钮再次展开）
   const expandSidebar = async () => {
-    await page.mouse.move(900, 450);                 // 选中后收回会抑制悬停：先离开侧栏开启新一轮悬停
-    await page.hover('#sidebar .sb-top');
+    await page.locator('#wlRailBtn').click();
     await page.waitForFunction(() => document.body.classList.contains('sb-open'));
   };
   await expandSidebar();

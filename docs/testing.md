@@ -29,7 +29,7 @@
 | 拖动历史、十字线、主副图同步、侧栏与窄屏布局 | `browser_demo_offline.js` | 真实 demo；部分图表观测使用只读探针 |
 | 重拉成功、demo AI 禁用、无后台轮询、无外连 | `browser_demo_offline.js`、`e2e/periods.e2e.ts` | 真实 demo；服务端同时记录外连尝试 |
 | AI 周期组合、展示周期与分析周期的关系 | `browser_period_selection_e2e.js` | 外部 fixture |
-| busy、失败重试、陈旧令牌、详情焦点、侧栏深滚动、减少动态效果 | `browser_ui_regression.js` | 前端 mock |
+| busy、失败重试、陈旧令牌、详情焦点、侧栏窄栏显式展开与深滚动、减少动态效果 | `browser_ui_regression.js` | 前端 mock |
 | 初始化 demo、CSV 导入、实例读取与自检命令 | `test_demo_sample.py`、`test_kline_ingest.py`、`test_instance_reading.py`、`test_selfcheck.py` | Python 测试，具体公共入口以各用例为准 |
 | HTTP 数据契约、在线行情与港股、F10／资金流、LLM 解析与缓存 | Python API／provider 测试 | 录制数据或外部边界替身，非真实在线验收 |
 

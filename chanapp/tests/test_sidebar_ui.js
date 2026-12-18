@@ -1,5 +1,5 @@
 'use strict';
-/* 侧边栏三态：pinned 固定展开 / open 悬停浮出 / rail 窄栏；持久化与窄窗默认。
+/* 侧边栏三态：pinned 固定展开 / open 临时浮层（窄栏搜索或窄窗抽屉） / rail 窄栏；持久化与窄窗默认。
    CSS 断言只查「规则-属性」语义关系（选择器在某 @media 下声明了什么属性），
    装饰数值（padding/投影色值/缓动曲线/图标尺寸）不在此逐字锁定——
    布局与可用性契约由下方关系断言 + browser_ui_regression.js 的计算样式/几何检查接管。 */
@@ -74,22 +74,23 @@ function mkContext(savedVal, narrow) {
   const sidebar = { addEventListener(ev, fn) { listeners['sidebar:' + ev] = fn; },
     contains(node) { return !!(node && node.inSidebar); }, matches() { return !!sidebar._hover; }, _hover: false,
     querySelectorAll(sel) { return sel === '.item' ? items : []; } };
+  const input = { focused: false, focus() { input.focused = true; } };
   const nodes = { sidebarPin: pin, sidebar, sidebarExpand: { addEventListener() {}, focus() {} },
     wlRailBtn: { addEventListener(ev, fn) { listeners['railbtn:' + ev] = fn; } },
-    wlForm: { querySelector() { return { focus() {} }; } } };
+    wlForm: { querySelector() { return input; } } };
   const context = {
     document: { body, activeElement: null, hidden: false, addEventListener(ev, fn) { listeners['doc:' + ev] = fn; } },
     el: id => nodes[id],
     localStorage: { getItem: k => saved[k] || null, setItem: (k, v) => { saved[k] = v; } },
     window: { matchMedia: () => ({ matches: !!narrow, addEventListener() {} }), addEventListener(ev, fn) { listeners['win:' + ev] = fn; } },
     setTimeout, clearTimeout,
-    _listeners: listeners, _saved: saved, _items: items,
+    _listeners: listeners, _saved: saved, _items: items, _input: input,
   };
   runSlices(context, ['sidebar']);
   return context;
 }
 
-// ---------- A. 三态切换与持久化 ----------
+// ---------- A. 三态切换、快捷键与持久化 ----------
 {
   const ctx = mkContext(null, false);
   assert.equal(typeof ctx.toggleSidebar, 'function', 'toggleSidebar should exist');
@@ -98,15 +99,38 @@ function mkContext(savedVal, narrow) {
   assert.equal(b.contains('sb-rail') || b.contains('sb-open'), false, '宽窗默认固定展开');
   assert.equal(saved['chanapp-sidebar'], 'pinned', '初始持久化 pinned');
   ctx.toggleSidebar();
-  assert.equal(b.contains('sb-rail'), true, '固定展开 → 窄栏');
+  assert.equal(b.contains('sb-rail'), true, '宽窗 toggleSidebar：固定展开 → 窄栏');
   assert.equal(saved['chanapp-sidebar'], 'rail');
   ctx.toggleSidebar();
-  assert.equal(b.contains('sb-open'), true, '窄栏 → 浮动展开');
+  assert.equal(!b.contains('sb-rail') && !b.contains('sb-open'), true, '宽窗 toggleSidebar：窄栏 → 固定展开');
+  assert.equal(saved['chanapp-sidebar'], 'pinned');
+  // 经快捷键 '[' 与右侧栏 ']' 对称切换，且忽略组合键与输入焦点
+  L['doc:keydown']({ key: '[', target: { tagName: 'BODY' } });
+  assert.equal(b.contains('sb-rail'), true, "'[' 快捷键：固定展开 → 窄栏");
+  assert.equal(saved['chanapp-sidebar'], 'rail');
+  L['doc:keydown']({ key: '[', metaKey: true, target: { tagName: 'BODY' } });
+  assert.equal(b.contains('sb-rail'), true, '组合键 Cmd+[ 不触发侧栏切换');
+  L['doc:keydown']({ key: '[', target: { tagName: 'INPUT' } });
+  assert.equal(b.contains('sb-rail'), true, '输入框内 [ 不触发侧栏切换');
+  // 窄栏搜索钮打开临时浮层（不改持久化），再次按 '[' 收回窄栏
+  L['railbtn:click']();
+  assert.equal(b.contains('sb-open'), true, '窄栏搜索钮 → 临时浮层');
   assert.equal(b.contains('sb-rail'), false);
-  assert.equal(saved['chanapp-sidebar'], 'rail', 'open 是临时态，不持久化');
-  ctx.toggleSidebar();
-  assert.equal(b.contains('sb-rail'), true, '浮动展开 → 窄栏');
+  assert.equal(ctx._input.focused, true, '窄栏搜索钮聚焦搜索输入框');
+  assert.equal(saved['chanapp-sidebar'], 'rail', 'open 是临时态，不覆盖持久化偏好');
+  L['doc:keydown']({ key: '[', target: { tagName: 'BODY' } });
+  assert.equal(b.contains('sb-rail'), true, "临时浮层按 '[' → 收回窄栏");
+  assert.equal(saved['chanapp-sidebar'], 'rail');
+  // 临时浮层里点图钉固定展开；再点图钉收为窄栏
+  L['railbtn:click']();
+  assert.equal(b.contains('sb-open'), true);
   assert.equal(typeof L['pin:click'], 'function', '图钉按钮已接线');
+  L['pin:click']();
+  assert.equal(!b.contains('sb-rail') && !b.contains('sb-open'), true, '临时浮层点图钉 → 固定展开');
+  assert.equal(saved['chanapp-sidebar'], 'pinned');
+  L['pin:click']();
+  assert.equal(b.contains('sb-rail'), true, '固定展开点图钉 → 窄栏');
+  assert.equal(saved['chanapp-sidebar'], 'rail');
   L['pin:click']();
   assert.equal(!b.contains('sb-rail') && !b.contains('sb-open'), true, '窄栏点图钉 → 固定展开');
   assert.equal(saved['chanapp-sidebar'], 'pinned');
@@ -132,61 +156,37 @@ function mkContext(savedVal, narrow) {
 }
 console.log('B. sidebar restore checks passed');
 
-// ---------- D. 回归：浮出选中自选股收回后，焦点迁移不得借 focusin 重开 ----------
+// ---------- D. 回归：窄栏不因悬停或聚焦自动浮出；显式浮层收回后焦点迁移稳定 ----------
 {
   const ctx = mkContext('rail', false);
   ctx.initSidebar();
   const b = ctx.document.body.classList, L = ctx._listeners;
-  L['sidebar:mousemove']();
-  assert.equal(b.contains('sb-open'), true, '窄栏悬停 → 浮动展开');
-  /* 点击自选行：行有 tabIndex=0，点击即获得焦点；onclick 调 setSidebar('rail') 收回 */
+  assert.equal(L['sidebar:mousemove'], undefined, '窄栏不绑定 mousemove 自动浮出');
+  assert.equal(L['sidebar:mouseleave'], undefined, '窄栏不绑定 mouseleave 自动收回');
+  assert.equal(L['sidebar:focusin'], undefined, '窄栏不绑定 focusin 自动浮出');
+  assert.equal(L['sidebar:focusout'], undefined, '窄栏不绑定 focusout 自动收回');
+  // 显式打开临时浮层 → 选中收回（含栏内焦点迁移）→ 保持窄栏不重开
+  L['railbtn:click']();
+  assert.equal(b.contains('sb-open'), true, '点击搜索钮显式打开临时浮层');
   ctx.document.activeElement = { inSidebar: true };
   ctx.setSidebar('rail');
-  assert.equal(b.contains('sb-rail'), true, '选中收回后不得被焦点迁移重开');
+  assert.equal(b.contains('sb-rail'), true, '收回后保持窄栏');
   assert.equal(b.contains('sb-open'), false);
-  L['sidebar:mouseleave']();
-  assert.equal(b.contains('sb-rail'), true, '鼠标离开后保持窄栏，不错失自动收回');
-  /* Escape / 点外部走同一条 setSidebar('rail') + 焦点迁移路径，同样不得重开 */
-  L['sidebar:mousemove']();
-  assert.equal(b.contains('sb-open'), true, '再次悬停可正常浮出');
-  ctx.setSidebar('rail');
-  assert.equal(b.contains('sb-rail'), true, '再次收回仍稳定');
-  console.log('D. sidebar focus-migration regression checks passed');
-}
-
-// ---------- G. 回归：标签页切换/窗口失焦收回悬停展开态，且不卡死再次悬停 ----------
-{
-  const ctx = mkContext('rail', false);
-  ctx.initSidebar();
-  const b = ctx.document.body.classList, L = ctx._listeners;
-  L['sidebar:mousemove']();
-  assert.equal(b.contains('sb-open'), true, '窄栏悬停 → 浮动展开');
-  ctx.el('sidebar')._hover = true;  /* 指针仍停在栏上：切标签页没有 mouseleave，收回会读到 :hover 并置 suppressHover */
-  ctx.document.hidden = true;
-  L['doc:visibilitychange']();
-  assert.equal(b.contains('sb-rail'), true, '标签页切走（document.hidden）悬停展开收回窄栏');
-  assert.equal(b.contains('sb-open'), false);
-  assert.equal(ctx.suppressHover, false, '收回后 suppressHover 显式复位（新交互回合）');
-  L['sidebar:mousemove']();
-  assert.equal(b.contains('sb-open'), true, '回来后指针移动即可再次悬停展开，未被卡死');
-  /* window blur 同路收回 */
-  L['win:blur']();
-  assert.equal(b.contains('sb-rail'), true, '窗口失焦同样收回悬停展开');
-  assert.equal(ctx.suppressHover, false, 'blur 收回同样复位 suppressHover');
-  /* pinned 态不受 visibilitychange / blur 影响 */
-  ctx.setSidebar('pinned');
-  L['doc:visibilitychange']();
-  L['win:blur']();
-  assert.equal(!b.contains('sb-rail') && !b.contains('sb-open'), true, '固定展开不受切标签页/失焦影响');
-  /* visible 回来（hidden=false）不触发收回 */
-  ctx.setSidebar('rail');
-  ctx.suppressHover = false;
-  L['sidebar:mousemove']();
+  // Escape / 点外部收回临时浮层，但不影响固定展开
+  L['railbtn:click']();
   assert.equal(b.contains('sb-open'), true);
-  ctx.document.hidden = false;
-  L['doc:visibilitychange']();
-  assert.equal(b.contains('sb-open'), true, '回前台（visible）不收回');
-  console.log('G. visibilitychange/blur reclaim checks passed');
+  let stopped = false;
+  L['doc:keydown']({ key: 'Escape', target: {}, stopImmediatePropagation() { stopped = true; } });
+  assert.equal(b.contains('sb-rail'), true, 'Escape 收回临时浮层');
+  assert.equal(stopped, true, 'Escape 消费事件不穿透');
+  L['railbtn:click']();
+  L['doc:mousedown']({ target: { closest: () => null } });
+  assert.equal(b.contains('sb-rail'), true, '点外部收回临时浮层');
+  ctx.setSidebar('pinned');
+  L['doc:keydown']({ key: 'Escape', target: {}, stopImmediatePropagation() {} });
+  L['doc:mousedown']({ target: { closest: () => null } });
+  assert.equal(!b.contains('sb-rail') && !b.contains('sb-open'), true, '固定展开不受 Escape / 点外部影响');
+  console.log('D. sidebar explicit-only & focus-migration checks passed');
 }
 
 // ---------- C. 结构契约：JS 依赖的 DOM 挂钩与交互入口 ----------
@@ -216,6 +216,7 @@ console.log('B. sidebar restore checks passed');
   context.state.watchlist = [{ code: 'sh600000', name: 'A', starred: true }, { code: 'sz000001', name: 'B', starred: false }];
   context.renderWatchlist();
   const [starredRow, plainRow] = nodes.wlItems.children.map(c => c.innerHTML);
+  assert.equal(nodes.wlItems.children[0].title, 'A sh600000', 'watchlist row carries name+code tooltip for clipped rail');
   assert.match(starredRow, /<button class="star on"[^>]*><svg class="ic-star"[^>]*stroke="currentColor"[^>]*>[\s\S]*?<\/svg><\/button>/,
     'starred row: star button holds only a currentColor SVG');
   assert.match(plainRow, /<button class="star"[^>]*><svg class="ic-star"[^>]*stroke="currentColor"[^>]*>[\s\S]*?<\/svg><\/button>/,
@@ -304,13 +305,13 @@ console.log('B. sidebar restore checks passed');
     '窄窗窄栏侧栏整条隐藏');
   console.log('F. sidebar usability contract checks passed');
 }
-// 行为：rail→open / rail→pinned 触发交错淡入并按时清理；reduced-motion 整体跳过
+// 行为：rail→open（搜索钮）/ rail→pinned（图钉/快捷键）触发交错淡入并按时清理；reduced-motion 整体跳过
 (async () => {
   const ctx = mkContext('rail', false);
   ctx.initSidebar();
   const b = ctx.document.body.classList;
-  ctx._listeners['sidebar:mousemove']();
-  assert.equal(b.contains('sb-open'), true, '窄栏悬停 → 浮动展开');
+  ctx._listeners['railbtn:click']();
+  assert.equal(b.contains('sb-open'), true, '窄栏搜索钮 → 临时浮层');
   assert.equal(b.contains('sb-anim-in'), true, '进入展开态挂上文字编排类');
   assert.equal(ctx._items[0]._spans.name.style.animationDelay, '0ms', '首行无级联延迟');
   assert.equal(ctx._items[1]._spans.name.style.animationDelay, '12ms', '逐行 12ms 级联');
@@ -327,7 +328,7 @@ console.log('B. sidebar restore checks passed');
   /* reduced-motion（mock 以 narrow 复用 matchMedia=true）整体跳过编排 */
   const calm = mkContext('rail', true);
   calm.initSidebar();
-  calm._listeners['sidebar:mousemove']();
+  calm._listeners['railbtn:click']();
   assert.equal(calm.document.body.classList.contains('sb-open'), true);
   assert.equal(calm.document.body.classList.contains('sb-anim-in'), false, 'reduced-motion 不挂编排类');
   console.log('E3. enter-animation orchestration checks passed');

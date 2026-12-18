@@ -497,20 +497,14 @@ test('Delete in a text field keeps the drawing and Escape leaves the tool withou
   expect(await drawings(app)).toHaveLength(1);
   await expect(browser.locator('#drawStyle')).toBeVisible();
 
-  const away = await chartPoint(browser, 0.5, 0.5);
-  await browser.mouse.move(away.x, away.y);                                   // not over the sidebar when it collapses
   await browser.evaluate(() => { (document.activeElement as HTMLElement).blur(); });   // '[' is ignored inside the search field
   await browser.keyboard.press('[');                                          // pinned → rail
   await expect(browser.locator('body')).toHaveAttribute('class', /sb-rail/);
   await screen.getByRole('button', '线段').tap();
   await new Promise(resolve => setTimeout(resolve, 500));                     // let the collapse transition finish
-  const rail = await browser.evaluate(() => {
-    const r = document.querySelector('#sidebar').getBoundingClientRect();
-    return { x: r.left + Math.min(16, r.width / 2), y: r.top + r.height / 2 };
-  });
-  await browser.mouse.move(rail.x + 4, rail.y);
-  await browser.mouse.move(rail.x, rail.y);                                   // hovering the rail floats it open
+  await browser.locator('#wlRailBtn').click();                                // explicit rail search opens floating overlay
   await expect(browser.locator('body')).toHaveAttribute('class', /sb-open/);
+  await browser.evaluate(() => { (document.activeElement as HTMLElement).blur(); });   // Escape inside search input closes search, not drawing tool
   await browser.keyboard.press('Escape');
   await expect(screen.getByRole('button', '线段')).toHaveAttribute('aria-pressed', 'false');
   await expect(browser.locator('body')).toHaveAttribute('class', /sb-open/);
