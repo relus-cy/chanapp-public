@@ -467,7 +467,9 @@ async page => {
   check(floatLayout.railBtnVisible === 'hidden' && floatLayout.countVisible === 'visible',
     'open must swap rail-only content back to the expanded slot content: ' + JSON.stringify(floatLayout));
   await page.locator('#sidebarPin').click();
-  check((await page.locator('body:not(.sb-rail):not(.sb-open)').count()) === 1, 'pin fixes the sidebar open');
+  check((await page.locator('body.sb-rail').count()) === 1, 'collapse button in temporary overlay closes back to rail');
+  await page.locator('#sidebarPin').click();
+  check((await page.locator('body:not(.sb-rail):not(.sb-open)').count()) === 1, 'expand button in rail fixes the sidebar open');
   // pinned 让位：margin 过渡到展开宽，收敛后必须大于窄栏宽
   await page.waitForFunction(w => parseFloat(getComputedStyle(document.getElementById('page')).marginLeft) > w + 20, railWidth);
   const pinnedLayout = await page.evaluate(() => ({
@@ -495,9 +497,9 @@ async page => {
   await page.locator('#chartError button').click();
   await page.locator('#cardsCount').filter({hasText: '1/3'}).waitFor();
 
-  for (const width of [1440, 1280, 1024, 768, 375]) {
+  for (const width of [1440, 1280, 1024, 940, 768, 375]) {
     await page.setViewportSize({width, height: 900});
-    if (width <= 1100) {
+    if (width <= 900) {
       // Resize already collapses the drawer asynchronously. Escape is an idempotent
       // user action; toggling with '[' can reopen it after that resize handler runs.
       await page.keyboard.press('Escape');
@@ -521,9 +523,16 @@ async page => {
     check(sizes.center.width >= Math.min(360, width), 'chart squeezed at ' + width + 'px: ' + sizes.center.width);
     check(sizes.controlsWithin, 'controls cross the chart/rail boundary at ' + width + 'px');
     check(!sizes.pageOverflow, 'document overflows at ' + width + 'px');
-    // 窄窗窄栏时整条侧栏隐藏、顶栏展开钮接管；宽窗或非窄栏绝不出现
-    check(sizes.expandVisible === (width <= 1100 && sizes.railMode),
+    // 窄窗（≤900px）窄栏时整条侧栏隐藏、顶栏展开钮接管；宽窗或非窄栏绝不出现
+    check(sizes.expandVisible === (width <= 900 && sizes.railMode),
       'expand button must appear exactly for narrow-window rail at ' + width + 'px: ' + JSON.stringify({expandVisible: sizes.expandVisible, railMode: sizes.railMode}));
+    if (width === 768) {
+      // 窄窗抽屉打开后，点侧栏顶部收起钮必须关闭抽屉
+      await page.locator('#sidebarExpand').click();
+      await page.waitForFunction(() => document.body.classList.contains('sb-open'));
+      await page.locator('#sidebarPin').click();
+      await page.waitForFunction(() => document.body.classList.contains('sb-rail'));
+    }
     const heights = [];
     for (const indicator of ['macd','kdj','rsi','boll']) {
       await page.locator('#subSegBtn').click();

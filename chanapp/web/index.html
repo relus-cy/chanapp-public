@@ -112,8 +112,17 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   /* ---------- header ---------- */
   header {
     position: relative;  /* 加载细线贴底 */
-    display: flex; align-items: center; gap: 16px; padding: 0 14px; height: 44px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 7px 14px; min-height: 44px;
     border-bottom: 1px solid var(--line); background: var(--panel); flex-shrink: 0;
+    container-type: inline-size; container-name: hd;
+  }
+  @media (max-width: 1200px) {
+    header { gap: 6px 10px; padding: 7px 10px; }
+  }
+  @container hd (max-width: 920px) {
+    .freq button { padding: 0 7px; }
+    #quoteSec { max-width: 220px; padding-right: 8px; }
+    #quoteSec .cd { display: none; }
   }
   /* 分段控件（顶栏周期/复权、副图栏 MA/指标、规则浮层）：同一轨道 + 凸起胶囊选中态，只按场合取高度 */
   .freq, .seg, .rule-option {
@@ -338,8 +347,8 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   body.sb-rail #sidebarPin .sb-chev { transform: rotate(180deg); }
   #sidebarPin.on { color: var(--gold); }
 
-  /* 窄窗：侧栏变浮层抽屉，半透明毛玻璃浮于图表之上，保持浮动卡片形态 */
-  @media (max-width: 1100px) {
+  /* 窄窗（≤900px）：侧栏变浮层抽屉，默认隐藏由顶栏展开钮呼出，不占图表宽度 */
+  @media (max-width: 900px) {
     #sidebar { --expanded-width: 250px; }
     /* 窄窗：窄栏整条收起（88px 对中小屏太贵），顶栏给展开钮；pinned/open 浮动不推布局 */
     body.sb-rail #sidebar { transform: translateX(-104%); visibility: hidden; border-right: 0; }
@@ -522,8 +531,8 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   /* 画线（参考富途牛牛桌面端）：主图上方单行横排工具栏，左侧指针+分组工具，右侧连续画线/磁吸/显隐/锁定/清空/撤销重做。
      选中一条画线后，紧挨着它浮出小样式条（可拖动）；双击或放置文字类标注时弹出内联文字框。窄窗只显示画线，不提供工具。 */
   .draw-bar {
-    position: relative; z-index: 9; flex: 0 0 34px; height: 34px; display: flex; align-items: center; gap: 2px;
-    padding: 0 8px; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    position: relative; z-index: 9; flex: 0 0 auto; min-height: 34px; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 2px;
+    padding: 3px 8px; background: var(--panel); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
   }
   .draw-bar[hidden], .draw-bar [hidden], .draw-style[hidden], .draw-style [hidden], .draw-note[hidden], .draw-text-pop[hidden] { display: none !important; }  /* 作者 display 会盖过 UA [hidden] */
   .draw-spacer { flex: 1 1 8px; min-width: 6px; }
@@ -619,7 +628,7 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
     border: 1px solid var(--line2); border-radius: var(--radius-s);
   }
   .draw-note button { background: none; border: none; color: var(--gold); cursor: pointer; font-size: 11px; padding: 0; }
-  @media (max-width: 1100px) { .draw-bar, .draw-style, #drawToggle { display: none !important; } }
+  @media (max-width: 900px) { .draw-bar, .draw-style, #drawToggle { display: none !important; } }
   .resonance {
     flex: 1; display: flex; gap: 6px; align-items: center; min-width: 0; height: var(--ctl-h-sm); overflow: hidden;
     container: res / inline-size;

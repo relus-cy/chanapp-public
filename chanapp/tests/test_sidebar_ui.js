@@ -121,18 +121,21 @@ function mkContext(savedVal, narrow) {
   L['doc:keydown']({ key: '[', target: { tagName: 'BODY' } });
   assert.equal(b.contains('sb-rail'), true, "临时浮层按 '[' → 收回窄栏");
   assert.equal(saved['chanapp-sidebar'], 'rail');
-  // 临时浮层里点图钉固定展开；再点图钉收为窄栏
+  // 临时浮层里点收起钮收回窄栏；窄栏点展开钮固定展开；再点收为窄栏
   L['railbtn:click']();
   assert.equal(b.contains('sb-open'), true);
-  assert.equal(typeof L['pin:click'], 'function', '图钉按钮已接线');
+  assert.equal(typeof L['pin:click'], 'function', '收起/展开按钮已接线');
   L['pin:click']();
-  assert.equal(!b.contains('sb-rail') && !b.contains('sb-open'), true, '临时浮层点图钉 → 固定展开');
-  assert.equal(saved['chanapp-sidebar'], 'pinned');
-  L['pin:click']();
-  assert.equal(b.contains('sb-rail'), true, '固定展开点图钉 → 窄栏');
+  assert.equal(b.contains('sb-rail'), true, '临时浮层点收起钮 → 收回窄栏');
   assert.equal(saved['chanapp-sidebar'], 'rail');
   L['pin:click']();
-  assert.equal(!b.contains('sb-rail') && !b.contains('sb-open'), true, '窄栏点图钉 → 固定展开');
+  assert.equal(!b.contains('sb-rail') && !b.contains('sb-open'), true, '窄栏点展开钮 → 固定展开');
+  assert.equal(saved['chanapp-sidebar'], 'pinned');
+  L['pin:click']();
+  assert.equal(b.contains('sb-rail'), true, '固定展开点收起钮 → 窄栏');
+  assert.equal(saved['chanapp-sidebar'], 'rail');
+  L['pin:click']();
+  assert.equal(!b.contains('sb-rail') && !b.contains('sb-open'), true, '窄栏再次点展开钮 → 固定展开');
   assert.equal(saved['chanapp-sidebar'], 'pinned');
   console.log('A. sidebar three-mode checks passed');
 }
@@ -199,7 +202,7 @@ console.log('B. sidebar restore checks passed');
   assert.match(html, /<div id="wlItems"><\/div>\s*<\/div>\s*<\/aside>/, '自选列表是侧栏最后一块');
   /* 窄窗展开钮默认收起，仅在「窄窗 + 窄栏」组合下出现（两条规则缺一不可） */
   assert.equal(cssDecl('#sidebarExpand', 'display'), 'none', '展开钮默认不显示');
-  assert.equal(cssDecl('body.sb-rail #sidebarExpand', 'display', '@media (max-width: 1100px)'), 'flex',
+  assert.equal(cssDecl('body.sb-rail #sidebarExpand', 'display', '@media (max-width: 900px)'), 'flex',
     '展开钮仅窄窗窄栏显示');
   /* wlRailBtn 是 wlForm 常驻首子（按类名找已建表单，不能拿 firstChild 判空）且位于标签行之上 */
   assert.match(html, /id="wlForm"><button id="wlRailBtn"[\s\S]*?<\/button><\/div>\s*<div class="wl-head">/,
@@ -301,7 +304,7 @@ console.log('B. sidebar restore checks passed');
   assert.equal(cssDecl('#sidebar .wl-add', 'position'), 'relative', '搜索框作为候选浮层锚点');
   assert.equal(cssDecl('#sidebar .wl-drop', 'position'), 'absolute', '候选浮层绝对定位于搜索框');
   /* 窄窗窄栏整条隐藏（translateX + visibility），展开钮接管入口 */
-  assert.equal(cssDecl('body.sb-rail #sidebar', 'visibility', '@media (max-width: 1100px)'), 'hidden',
+  assert.equal(cssDecl('body.sb-rail #sidebar', 'visibility', '@media (max-width: 900px)'), 'hidden',
     '窄窗窄栏侧栏整条隐藏');
   console.log('F. sidebar usability contract checks passed');
 }

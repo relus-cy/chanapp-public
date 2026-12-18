@@ -3369,27 +3369,28 @@
     return b.contains('sb-rail') ? 'rail' : (b.contains('sb-open') ? 'open' : 'pinned');
   }
 
-  /* 窄窗（≤1100px）侧栏是抽屉，只有收起（rail）与打开（open）两态，没有固定展开。
+  /* 窄窗（≤900px）侧栏是抽屉，只有收起（rail）与打开（open）两态，没有固定展开。
      宽窗偏好 sbPref（pinned / rail）只在宽窗写入；窄窗里的开合不改写它，回到宽窗时恢复。 */
-  var sbNarrow = null;   /* matchMedia('(max-width: 1100px)')，initSidebar 建立 */
+  var sbNarrow = null;   /* matchMedia('(max-width: 900px)')，initSidebar 建立 */
   var sbPref = null;     /* 已保存的宽窗偏好；未保存时为 null（宽窗默认固定展开） */
   function narrowViewport() { return !!(sbNarrow && sbNarrow.matches); }
 
   function setSidebar(mode) {
     var prev = sbMode(), narrow = narrowViewport();
-    /* 窄窗没有固定展开：按打开的抽屉处理，仍可点外部/Esc 关闭 */
+    /* 窄窗没有固定展开：按打开的抽屉处理，仍可点按钮/外部/Esc 关闭 */
     if (narrow && mode === 'pinned') mode = 'open';
     document.body.classList.toggle('sb-rail', mode === 'rail');
     document.body.classList.toggle('sb-open', mode === 'open');
-    /* 窄栏 → 展开（搜索钮/图钉/快捷键同路）：文字交错淡入；几何等高保证无任何纵向位移 */
+    /* 窄栏 → 展开（搜索钮/收起展开钮/快捷键同路）：文字交错淡入；几何等高保证无任何纵向位移 */
     if (prev === 'rail' && mode !== 'rail') playSidebarEnter();
     /* open 是临时浮层，宽窗只持久化 pinned / rail；兼容旧键值 expanded / collapsed */
     if (!narrow) savePref(mode === 'pinned' ? 'pinned' : 'rail');
-    var pinned = narrow ? sbPref === 'pinned' : mode === 'pinned';
+    var pinned = !narrow && mode === 'pinned';
     var pin = el('sidebarPin');
     pin.classList.toggle('on', pinned);
     pin.setAttribute('aria-pressed', pinned ? 'true' : 'false');
-    pin.title = pinned ? '收起为窄栏（[）' : '展开侧边栏（[）';
+    pin.setAttribute('aria-label', mode === 'rail' ? '展开侧边栏' : '收起侧边栏');
+    pin.title = narrow ? '收起侧边栏（[）' : (mode === 'rail' ? '展开侧边栏（[）' : '收起为窄栏（[）');
     /* 收回窄栏时迁移焦点：窄窗窄栏整条隐藏，焦点迁到顶栏展开钮；宽窗迁到收起/展开钮 */
     if (mode === 'rail' && prev !== 'rail' && el('sidebar').contains(document.activeElement)) {
       (narrow ? el('sidebarExpand') : pin).focus({preventScroll: true});
@@ -3410,7 +3411,7 @@
   function toggleSidebar() { setSidebar(sbMode() === 'rail' ? 'pinned' : 'rail'); }
 
   function initSidebar() {
-    sbNarrow = window.matchMedia('(max-width: 1100px)');
+    sbNarrow = window.matchMedia('(max-width: 900px)');
     try {
       var saved = localStorage.getItem('chanapp-sidebar');
       if (saved === 'pinned' || saved === 'expanded') sbPref = 'pinned';
@@ -3418,15 +3419,7 @@
     } catch (_) {}
     applySidebarForViewport();
     sbNarrow.addEventListener('change', applySidebarForViewport);
-    el('sidebarPin').addEventListener('click', function () {
-      /* 窄窗的图钉切换宽窗偏好，抽屉保持当前开合 */
-      if (narrowViewport()) {
-        savePref(sbPref === 'pinned' ? 'rail' : 'pinned');
-        setSidebar(sbMode());
-        return;
-      }
-      setSidebar(sbMode() === 'pinned' ? 'rail' : 'pinned');
-    });
+    el('sidebarPin').addEventListener('click', toggleSidebar);
     el('sidebarExpand').addEventListener('click', toggleSidebar);
     document.addEventListener('keydown', function (ev) {
       var tag = ev.target && ev.target.tagName || '';

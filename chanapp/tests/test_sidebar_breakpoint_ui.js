@@ -1,6 +1,6 @@
 'use strict';
-/* 侧栏跨断点：窄窗（≤1100px）侧栏是抽屉，没有固定展开态。宽窗存下的 pinned 偏好在窄窗不生效、
-   也不被窄窗里的开合改写；窗口回到宽屏时恢复钉住。matchMedia 桩按查询串返回结果并记下 change
+/* 侧栏跨断点：窄窗（≤900px）侧栏是抽屉，没有固定展开态；901px+（含桌面分屏如 940px/1024px）为桌面宽窗。
+   宽窗存下的 pinned 偏好在窄窗不生效、也不被窄窗里的开合改写；窗口回到宽屏时恢复钉住。matchMedia 桩按查询串返回结果并记下 change
    监听，模拟拖动窗口跨断点；侧边栏切片实跑。 */
 const assert = require('node:assert/strict');
 const { mkEl, runSlices } = require('./support/dom.js');
@@ -51,9 +51,13 @@ function sidebarEnv(saved, width) {
   assert.deepEqual(env.classes(), ['sb-rail'], '窄窗初始化：保存的 pinned 不展开抽屉');
   assert.equal(env.store['chanapp-sidebar'], 'pinned', '窄窗初始化不改写宽屏偏好');
 
-  // 窄窗里手动开合抽屉：可打开，Esc 关闭，都不写偏好
+  // 窄窗里手动开合抽屉：顶栏展开钮打开，侧栏收起钮 / Esc / 点外部都能关闭，都不写偏好
   env.listeners['sidebarExpand:click']();
   assert.deepEqual(env.classes(), ['sb-open'], '窄窗展开钮打开抽屉');
+  env.listeners['sidebarPin:click']();
+  assert.deepEqual(env.classes(), ['sb-rail'], '窄窗点侧栏收起钮关闭抽屉');
+  assert.equal(env.store['chanapp-sidebar'], 'pinned', '窄窗收起抽屉不改写宽屏偏好');
+  env.listeners['sidebarExpand:click']();
   env.listeners['doc:keydown']({ key: 'Escape', target: {}, stopImmediatePropagation() {} });
   assert.deepEqual(env.classes(), ['sb-rail'], 'Esc 关闭抽屉');
   env.listeners['sidebarExpand:click']();
@@ -61,8 +65,13 @@ function sidebarEnv(saved, width) {
   assert.deepEqual(env.classes(), ['sb-rail'], '点抽屉外关闭抽屉');
   assert.equal(env.store['chanapp-sidebar'], 'pinned', '窄窗开合不改写宽屏偏好');
 
+  // 940px（桌面分屏）属于宽窗，恢复固定展开
+  env.resize(940);
+  assert.deepEqual(env.classes(), [], '940px 属于桌面宽窗，恢复固定展开');
+  assert.equal(env.store['chanapp-sidebar'], 'pinned');
+
   env.resize(1440);
-  assert.deepEqual(env.classes(), [], '回到宽屏恢复钉住');
+  assert.deepEqual(env.classes(), [], '回到 1440px 保持钉住');
   assert.equal(env.store['chanapp-sidebar'], 'pinned');
 
   env.resize(390);
