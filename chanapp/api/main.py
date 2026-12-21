@@ -96,6 +96,7 @@ from chanapp.engine import display_feed as engine_feed  # noqa: E402
 from chanapp.engine import instance_paths, period_preferences  # noqa: E402
 from chanapp.engine import market_volume as engine_market_volume  # noqa: E402
 from chanapp.engine import search as engine_search  # noqa: E402
+from chanapp.engine import sector_flow as engine_sector_flow  # noqa: E402
 from chanapp.engine import session as engine_session  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -121,13 +122,25 @@ async def lifespan(app: FastAPI):
 @asynccontextmanager
 async def collector_lifespan():
     started = False
+    sampler_started = False
     try:
         started = engine_data.start_collector(lambda: [w["code"] for w in _read_watchlist_raw()])
     except Exception:
         log.error("采集器启动失败", exc_info=True)
+    if started:
+        try:
+            sampler_started = engine_sector_flow.start_sampler(
+                lambda: engine_session.is_session_open(
+                    datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None), "cn"
+                )
+            )
+        except Exception:
+            log.error("板块资金采样器启动失败", exc_info=True)
     try:
         yield
     finally:
+        if sampler_started:
+            engine_sector_flow.stop_sampler()
         if started:
             engine_data.stop_collector()
 
@@ -702,6 +715,37 @@ def api_market_volume(force: bool = Query(False)):
         body = engine_market_volume.get_market_volume(force=force)
     except Exception as e:
         raise HTTPException(status_code=502, detail="大盘量能暂不可用") from e
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/sector-flow")
+def api_sector_flow(
+    source: str = Query("eastmoney"),
+    category: str = Query("industry"),
+    top: int = Query(8, ge=3, le=15),
+    pinned: str = Query(""),
+    force: bool = Query(False),
+):
+    """A 股板块盘中实时资金流向（东财 / 新浪独立视图，显示层，不经 K 线事实库）。"""
+    if engine_data.is_demo():
+        return JSONResponse(
+            {"mode": "demo", "available": False, "source": source, "category": category,
+             "top_inflow": [], "top_outflow": [], "pinned_rows": [], "catalog": [], "series": {}},
+            headers={"Cache-Control": "no-store"},
+        )
+    pinned_list = [p.strip() for p in pinned.split(",") if p.strip()] if pinned else []
+    try:
+        body = engine_sector_flow.get_sector_flow(
+            source=source,
+            category=category,
+            top_n=top,
+            pinned=pinned_list,
+            force=force,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail="板块资金暂不可用") from e
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 

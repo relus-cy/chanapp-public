@@ -444,9 +444,11 @@
     if (mvView) mvView.hidden = !isMarket;
     var navStock = el('navStock');
     var navMarket = el('navMarket');
+    var isSector = document.body.classList.contains('view-sector-flow');
     if (navStock) {
-      navStock.classList.toggle('active', !isMarket);
-      navStock.setAttribute('aria-current', !isMarket ? 'page' : 'false');
+      var stockOn = !isMarket && !isSector;
+      navStock.classList.toggle('active', stockOn);
+      navStock.setAttribute('aria-current', stockOn ? 'page' : 'false');
     }
     if (navMarket) {
       navMarket.classList.toggle('active', isMarket);
@@ -455,19 +457,28 @@
     if (isMarket) {
       if (st.sessionKnown && !st.demo && !st.data && !st.loading) fetchData(false);
       render();
-    } else if (st.hooks.onReturnStock) {
+    } else if (!isSector && st.hooks.onReturnStock) {
       st.hooks.onReturnStock();
     }
   }
 
+  function leave() {
+    if (st.view !== 'market') return;
+    st.view = 'stock';
+    syncBodyView();
+  }
+
   function setView(view, opts) {
     if (view !== 'stock' && view !== 'market') return;
+    if (typeof root.ChanSectorFlow !== 'undefined' && root.ChanSectorFlow && root.ChanSectorFlow.leave) {
+      root.ChanSectorFlow.leave();
+    }
     st.view = view;
     if (!(opts && opts.skipHash)) {
       try {
         if (view === 'market') {
           if (location.hash !== '#market') history.replaceState(null, '', '#market');
-        } else if (location.hash === '#market') {
+        } else if (location.hash === '#market' || location.hash === '#sector-flow') {
           history.replaceState(null, '', location.pathname + location.search);
         }
       } catch (_) {}
@@ -1410,6 +1421,7 @@
       }
     },
     setView: setView,
+    leave: leave,
     currentView: function () { return st.view; },
     redraw: function () {
       if (st.view === 'market' && st.data) {

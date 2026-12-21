@@ -507,6 +507,9 @@
     if (typeof ChanMarketVolume !== 'undefined' && ChanMarketVolume && ChanMarketVolume.currentView() !== 'stock') {
       ChanMarketVolume.setView('stock');
     }
+    if (typeof ChanSectorFlow !== 'undefined' && ChanSectorFlow && ChanSectorFlow.currentView() !== 'stock') {
+      ChanSectorFlow.setView('stock');
+    }
     state.code = code;
     rememberRecent(code, name);
     renderWatchlist();
@@ -3290,6 +3293,9 @@
         if (typeof ChanMarketVolume !== 'undefined' && ChanMarketVolume) {
           ChanMarketVolume.onSession({ demo: sessionDemo, cnOpen: sessionOpen.cn });
         }
+        if (typeof ChanSectorFlow !== 'undefined' && ChanSectorFlow) {
+          ChanSectorFlow.onSession({ demo: sessionDemo, cnOpen: sessionOpen.cn });
+        }
       });
     return sessionReq;
   }
@@ -3559,6 +3565,7 @@
   el('themeBtn').addEventListener('click', function () {
     applyTheme(theme === 'light' ? 'dark' : 'light');
     if (typeof ChanMarketVolume !== 'undefined' && ChanMarketVolume) ChanMarketVolume.redraw();
+    if (typeof ChanSectorFlow !== 'undefined' && ChanSectorFlow) ChanSectorFlow.redraw();
   });
   function syncRuleControl() {
     Array.prototype.forEach.call(el('ruleProfile').querySelectorAll('button'), function (b) {
@@ -4345,17 +4352,23 @@
 
   // ---------- 启动 ----------
 
+  function resizeMainChart() {
+    if (charts && charts.main) {
+      try {
+        var c = el('chart');
+        if (c && c.clientWidth > 0 && c.clientHeight > 0) charts.main.resize(c.clientWidth, c.clientHeight);
+      } catch (_) {}
+    }
+  }
   if (typeof ChanMarketVolume !== 'undefined' && ChanMarketVolume) {
     ChanMarketVolume.init({
       openCode: openCode,
-      onReturnStock: function () {
-        if (charts && charts.main) {
-          try {
-            var c = el('chart');
-            if (c && c.clientWidth > 0 && c.clientHeight > 0) charts.main.resize(c.clientWidth, c.clientHeight);
-          } catch (_) {}
-        }
-      },
+      onReturnStock: resizeMainChart,
+    });
+  }
+  if (typeof ChanSectorFlow !== 'undefined' && ChanSectorFlow) {
+    ChanSectorFlow.init({
+      onReturnStock: resizeMainChart,
     });
   }
   renderTabs();

@@ -129,6 +129,7 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
     display: flex; gap: 2px; padding: 2px;
     background: var(--raise); border: 1px solid var(--line); border-radius: var(--radius-s);
   }
+  .seg[hidden] { display: none; }
   .freq button, .seg button, .rule-option button {
     display: inline-flex; align-items: center; justify-content: center;
     background: transparent; border: none; color: var(--dim); border-radius: var(--radius-xs);
@@ -1163,10 +1164,11 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   body.sb-rail .sb-nav .nav-short { display: inline; }
   body.sb-rail .sb-nav .nav-dot { position: absolute; top: 5px; right: 6px; }
 
-  /* ---------- 视图切换（个股分析 / 大盘量能） ---------- */
-  body.view-market .for-stock, body.view-market main { display: none; }
-  #mvHeader { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
-  #mvHeader[hidden], #marketView[hidden] { display: none; }
+  /* ---------- 视图切换（个股分析 / 大盘量能 / 板块资金） ---------- */
+  body.view-market .for-stock, body.view-market main { display: none !important; }
+  body.view-sector-flow .for-stock, body.view-sector-flow main { display: none !important; }
+  #mvHeader, #sfHeader { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+  #mvHeader[hidden], #marketView[hidden], #sfHeader[hidden], #sectorFlowView[hidden] { display: none; }
   .mv-hd-title { font-size: 14px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
   .mv-hd-spacer { margin-left: auto; }
   .mv-live-pill {
@@ -1364,6 +1366,44 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
     .mv-kpi-card:last-child { border-bottom: 0; }
     .mv-src-tag { display: none; }
   }
+
+  /* ---------- 板块盘中资金流向视图 ---------- */
+  #sectorFlowView { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  #sectorFlowView .up { color: var(--up); }
+  #sectorFlowView .down { color: var(--down); }
+  #sfContent[hidden] { display: none; }
+  .sf-chart-head-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .sf-chart-title { font-size: 15px; font-weight: 650; margin: 0; line-height: 1.3; letter-spacing: -.01em; color: var(--fg); }
+  .sf-chart-update { font-size: 12px; color: var(--faint); font-family: var(--mono); }
+  .sf-chart-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .sf-chart-box { position: relative; padding: 8px 14px 10px; }
+  #sfCanvas { width: 100%; height: 472px; display: block; }
+  .sf-chart-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 0 16px 10px; font-size: 12px; color: var(--faint); }
+  .sf-chart-hints { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .sf-swatch { display: inline-flex; align-items: center; gap: 5px; color: var(--dim); }
+  .sf-swatch i { width: 12px; height: 2.5px; border-radius: 1px; display: inline-block; }
+  .sf-swatch i.in { background: var(--up); }
+  .sf-swatch i.out { background: var(--down); }
+  .sf-search-input {
+    height: var(--ctl-h-sm); width: 170px; padding: 0 9px; border-radius: var(--radius-s);
+    border: 1px solid var(--line2); background: var(--bg); color: var(--fg); font-size: 12px;
+    transition: border-color var(--dur-fast) ease-out, box-shadow var(--dur-fast) ease-out;
+  }
+  .sf-search-input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px var(--focus-halo); }
+  .sf-name-cell { display: inline-flex; align-items: center; gap: 7px; }
+  .sf-star-btn {
+    border: none; background: transparent; padding: 0 2px; cursor: pointer; font-size: 14px; line-height: 1;
+    color: var(--faint); transition: color var(--dur-fast) ease-out, transform var(--dur-fast) var(--ease);
+  }
+  .sf-star-btn:hover { color: var(--gold); transform: scale(1.12); }
+  .sf-star-btn.on { color: var(--gold); }
+  .sf-bk-name { font-weight: 600; color: var(--fg); }
+  .sf-bk-code { font-size: 11px; }
+  .sf-empty-row { text-align: center !important; color: var(--faint); padding: 24px 12px !important; }
+  @media (max-width: 760px) {
+    #sfCanvas { height: 380px; }
+    .sf-search-input { width: 130px; }
+  }
 </style>
 </head>
 <body>
@@ -1389,6 +1429,11 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
       <span class="nav-short">量能</span>
       <span class="nav-badge" id="navSurgeCount" hidden>0</span>
       <span class="nav-dot" aria-hidden="true"></span>
+    </button>
+    <button type="button" class="nav-item" id="navSectorFlow" aria-current="false" title="板块盘中资金流向">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18" opacity=".38"/><path d="M3 16c3-1 5-8 9-8s5 3 9-4"/><path d="M3 14c4 1 6 5 10 4s5-3 8-2" opacity=".6"/></svg>
+      <span class="nav-label">板块资金</span>
+      <span class="nav-short">资金</span>
     </button>
   </nav>
   <div id="wlForm"><button id="wlRailBtn" type="button" aria-label="搜索股票" title="搜索股票"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button></div>
@@ -1431,6 +1476,22 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
       <span class="faint" id="mvCountdown">· --</span>
     </div>
     <button type="button" class="hd-btn" id="mvRefreshBtn" title="立即刷新大盘量能">刷新</button>
+  </div>
+  <div id="sfHeader" hidden>
+    <span class="mv-hd-title">板块资金</span>
+    <div class="freq" id="sfSourceSeg" role="group" aria-label="数据源切换">
+      <button type="button" data-source="eastmoney" class="active">东方财富</button>
+      <button type="button" data-source="sina">新浪财经</button>
+    </div>
+    <div class="freq" id="sfCategorySeg" role="group" aria-label="板块分类"></div>
+    <span class="mv-hd-spacer"></span>
+    <span class="mv-src-tag" id="sfCaliberTag">--</span>
+    <div class="mv-live-pill" id="sfLivePill" title="A 股交易时段自动刷新">
+      <span class="mv-pulse-dot paused" id="sfPulseDot"></span>
+      <span id="sfLiveClock">--:--</span>
+      <span class="faint" id="sfCountdown">· --</span>
+    </div>
+    <button type="button" class="hd-btn" id="sfRefreshBtn" title="立即刷新板块资金流向">刷新</button>
   </div>
   <button id="themeBtn" aria-label="切换日间/夜间主题">
     <svg class="ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></svg>
@@ -1810,6 +1871,105 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
     </div>
   </div>
 </section>
+<section id="sectorFlowView" aria-label="板块盘中资金流向" hidden>
+  <div class="mv-scroll">
+    <div class="mv-empty" id="sfEmpty">
+      <h2 id="sfEmptyTitle">正在加载板块资金流向…</h2>
+      <p id="sfEmptyDesc"></p>
+      <button type="button" class="soft-btn" id="sfBackStockBtn">返回个股分析</button>
+    </div>
+    <div class="mv-inner" id="sfContent" hidden>
+      <div class="mv-kpi-grid">
+        <div class="mv-kpi-card">
+          <div class="mv-kpi-head"><span>净流入领涨</span><span class="mono faint" id="sfKpiInName">--</span></div>
+          <div class="mv-kpi-main"><span id="sfKpiInVal">--</span></div>
+          <div class="mv-kpi-sub mono" id="sfKpiInSub">--</div>
+        </div>
+        <div class="mv-kpi-card">
+          <div class="mv-kpi-head"><span>净流出居前</span><span class="mono faint" id="sfKpiOutName">--</span></div>
+          <div class="mv-kpi-main"><span id="sfKpiOutVal">--</span></div>
+          <div class="mv-kpi-sub mono" id="sfKpiOutSub">--</div>
+        </div>
+        <div class="mv-kpi-card">
+          <div class="mv-kpi-head"><span>展示榜资金分化</span><span class="mono faint">前列合计</span></div>
+          <div class="mv-kpi-main"><span id="sfKpiSpreadVal">--</span></div>
+          <div class="mv-kpi-sub mono" id="sfKpiSpreadSub">--</div>
+        </div>
+        <div class="mv-kpi-card">
+          <div class="mv-kpi-head">
+            <span id="sfKpiMetaLabel">数据源与口径</span>
+            <span class="mv-help-tip" tabindex="0" aria-label="资金流口径说明">?<span class="mv-help-pop" id="sfCaliberHelp"></span></span>
+          </div>
+          <div class="mv-kpi-main"><span id="sfKpiMetaVal">--</span></div>
+          <div class="mv-kpi-sub mono" id="sfKpiMetaSub">--</div>
+        </div>
+      </div>
+
+      <div class="mv-panel" id="sfChartPanel">
+        <div class="mv-panel-head">
+          <div class="sf-chart-head-copy">
+            <h2 class="sf-chart-title" id="sfChartTitle">盘中资金流向</h2>
+            <span class="sf-chart-update" id="sfChartUpdate">最后更新: --</span>
+          </div>
+          <div class="sf-chart-controls">
+            <div class="seg" id="sfTopSeg" role="group" aria-label="展示条数">
+              <button type="button" data-top="5">前5/后5</button>
+              <button type="button" data-top="8" class="active">前8/后8</button>
+              <button type="button" data-top="10">前10/后10</button>
+            </div>
+            <div class="seg" id="sfStepSeg" role="group" aria-label="采样粒度">
+              <button type="button" data-step="5" class="active">5分</button>
+              <button type="button" data-step="1">1分</button>
+            </div>
+          </div>
+        </div>
+        <div class="sf-chart-box">
+          <canvas id="sfCanvas"></canvas>
+          <div class="mv-chart-tip" id="sfChartTip"></div>
+        </div>
+        <div class="sf-chart-foot">
+          <div class="sf-chart-hints">
+            <span class="sf-swatch"><i class="in"></i>净流入前列</span>
+            <span class="sf-swatch"><i class="out"></i>净流出前列</span>
+            <span>悬停曲线或右侧标签切换聚焦 · 点击锁定 · 点 ★ 固定追踪</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="mv-panel" id="sfTablePanel">
+        <div class="mv-panel-head">
+          <div class="mv-panel-title-wrap">
+            <h2 class="mv-panel-title">板块资金明细</h2>
+          </div>
+          <div class="mv-panel-actions">
+            <input type="text" class="sf-search-input" id="sfSearchInput" placeholder="筛选板块名称或代码…" aria-label="筛选板块">
+            <div class="seg" id="sfTableTabSeg" role="tablist" aria-label="列表筛选">
+              <button type="button" data-tab="all" class="active">全部</button>
+              <button type="button" data-tab="inflow">净流入</button>
+              <button type="button" data-tab="outflow">净流出</button>
+              <button type="button" data-tab="pinned">星标 ★</button>
+            </div>
+          </div>
+        </div>
+        <div class="mv-tbl-wrap">
+          <table class="mv-tbl">
+            <thead>
+              <tr>
+                <th>板块</th>
+                <th data-sort="pct" aria-sort="none">涨跌幅<span class="mv-sort-ind"></span></th>
+                <th data-sort="net" class="sort-on" aria-sort="descending">净流入(亿)<span class="mv-sort-ind">↓</span></th>
+                <th data-sort="net_pct" aria-sort="none">净占比<span class="mv-sort-ind"></span></th>
+                <th id="sfThExtra">超大单 / 大单</th>
+                <th>曲线</th>
+              </tr>
+            </thead>
+            <tbody id="sfTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 <dialog id="periodDialog" class="period-dialog" aria-labelledby="periodTitle" aria-describedby="periodDescription">
   <h2 id="periodTitle">展示周期</h2>
   <p id="periodDescription"></p>
@@ -1833,6 +1993,7 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
 <script src="/vendor/lightweight-charts-drawing.umd.js"></script>
 <script src="/drawings.js"></script>
 <script src="/market_volume.js"></script>
+<script src="/sector_flow.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
