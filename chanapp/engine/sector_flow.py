@@ -1,12 +1,16 @@
 """A 股板块盘中实时资金流向（显示层，不经 K 线事实库）。
 
 提供两套严格隔离的数据源视图（绝不跨源混画）：
-1. 东方财富（eastmoney）：行业板块（495 个，含申万/东财一二三级）与概念板块，口径为主力净流入（超大单+大单）。
-   - 稳态采用低频快照采样（每次 2 次 clist/get 取净流入/流出前列，加可选 1 次批量 ulist 取星标板块），
-     规避东财按 IP 突发断连；
-   - 首次展示或新进榜板块以节流方式按需调用 fflow/kline/get 回补 09:30 至今的 1 分钟盘中曲线。
-2. 新浪财经（sina）：新浪行业（48 个）、概念板块、证监会行业，口径为全资金净流入（主买−主卖）。
-   - 新浪无盘中历史分钟接口，由服务端按分钟槽位持续采样并按交易日落盘缓存，逐步累积盘中曲线。
+1. 东方财富（eastmoney）：
+   - 全部行业（industry）：m:90+t:2，自动合并成分完全相同的同名 Ⅱ/Ⅲ 独生子板块并清理冗余后缀；
+   - 一级行业（industry_l1）：全部 31 个大类一级行业，单次批量 ulist.np/get 全量拉取；
+   - 概念板块（concept）：m:90+t:3，默认过滤融资融券/沪深股通/富时罗素/昨日涨停等非题材大池子；
+   - 口径为主力净流入（超大单+大单），稳态低频快照采样 + 按需节流回补当日 1 分钟曲线。
+2. 新浪财经（sina）：
+   - 新浪行业（industry，48 个）、概念板块（concept）、证监会行业（zjh）；
+   - 口径为全资金净流入（主动买入−主动卖出），由服务端按分钟槽位持续采样并按交易日落盘累积。
+
+另提供按需板块成分股资金排行（净流入前 N / 净流出前 N），供点击板块后查看具体细分个股。
 
 设计约束：
 - 不导入 engine/kline/ 模块（由 test_architecture_guards.py 守护）；
@@ -44,6 +48,7 @@ SLOT_INDEX: dict[str, int] = {hm: i for i, hm in enumerate(SLOTS)}
 
 EM_SNAPSHOT_TTL_S = 60.0
 SINA_SNAPSHOT_TTL_S = 30.0
+STOCKS_TTL_S = 60.0
 FORCE_MIN_INTERVAL_S = 8.0
 EM_THROTTLE_S = 0.65
 SINA_THROTTLE_S = 0.35
@@ -52,7 +57,7 @@ BACKOFF_SECONDS = 30.0
 EM_SYNC_BACKFILL_LIMIT = 4
 EM_BG_BACKFILL_INTERVAL_S = 0.85
 MAX_PINNED = 10
-EM_RANK_FETCH_SIZE = 20
+EM_RANK_FETCH_SIZE = 24
 
 _EM_HEADERS = {
     "Accept": "*/*",
@@ -67,9 +72,59 @@ _EM_CLIST_URL = "https://push2.eastmoney.com/api/qt/clist/get"
 _EM_ULIST_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get"
 _EM_FFLOW_URL = "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get"
 _SINA_BKZJ_URL = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_bk"
+_SINA_BK_STOCKS_URL = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_bkzj_ssggzj"
 
 _EM_CODE_RE = re.compile(r"^BK\d{3,6}$")
 _SINA_CODE_RE = re.compile(r"^[A-Za-z0-9_]{2,40}$")
+_ROMAN_SUFFIX_RE = re.compile(r"[ⅠⅡⅢ]+$")
+
+# 东财 31 个大类一级行业（与申万 2021 31 个一级行业逐一对应，单次 ulist 即可全量覆盖）
+_EM_L1_CODES: tuple[str, ...] = (
+    "BK0433",  # 农林牧渔
+    "BK1206",  # 基础化工
+    "BK0479",  # 钢铁
+    "BK0478",  # 有色金属
+    "BK1201",  # 电子
+    "BK1211",  # 汽车
+    "BK0456",  # 家用电器
+    "BK0438",  # 食品饮料
+    "BK0436",  # 纺织服饰
+    "BK1212",  # 轻工制造
+    "BK1216",  # 医药生物
+    "BK0427",  # 公用事业
+    "BK1210",  # 交通运输
+    "BK1202",  # 房地产
+    "BK1213",  # 商贸零售
+    "BK1214",  # 社会服务
+    "BK0475",  # 银行（原名 银行Ⅱ）
+    "BK1203",  # 非银金融
+    "BK1217",  # 综合
+    "BK1208",  # 建筑材料
+    "BK1209",  # 建筑装饰
+    "BK1200",  # 电力设备
+    "BK1205",  # 机械设备
+    "BK1204",  # 国防军工
+    "BK1207",  # 计算机
+    "BK0486",  # 传媒
+    "BK1215",  # 通信
+    "BK0437",  # 煤炭
+    "BK0464",  # 石油石化
+    "BK0728",  # 环保
+    "BK1035",  # 美容护理
+)
+
+# 东财概念榜排除的非题材大池子（指数成分、两融陆股通、机构持仓与涨跌停统计池）
+_EM_CONCEPT_EXCLUDED_NAMES: frozenset[str] = frozenset({
+    "融资融券", "转融券标的", "深股通", "沪股通", "北向重仓",
+    "富时罗素", "标准普尔", "标普概念", "MSCI中国",
+    "深成500", "中证500", "沪深300", "HS300_", "上证180_", "上证380",
+    "创业板综", "深证100R", "央视50_", "茅指数", "宁组合",
+    "AH股", "AB股", "B股", "H股",
+    "QFII重仓", "基金重仓", "机构重仓", "社保重仓", "证金持股", "养老金",
+    "昨日涨停", "昨日连板", "昨日触板", "昨日涨停_含一字", "昨日连板_含一字",
+    "ST股", "退市整理", "百元股", "破净股", "高股息", "微盘股",
+    "预盈预增", "预亏预减", "次新股", "注册制次新股", "内贸流通",
+})
 
 SOURCE_META: dict[str, dict] = {
     "eastmoney": {
@@ -78,7 +133,8 @@ SOURCE_META: dict[str, dict] = {
         "caliber_short": "主力净流入",
         "supports_backfill": True,
         "categories": (
-            ("industry", "行业板块", "m:90+t:2"),
+            ("industry", "全部行业", "m:90+t:2"),
+            ("industry_l1", "一级行业", "l1"),
             ("concept", "概念板块", "m:90+t:3"),
         ),
     },
@@ -96,21 +152,20 @@ SOURCE_META: dict[str, dict] = {
 }
 
 _EM_FALLBACK_CODES: dict[str, tuple[str, ...]] = {
-    "industry": (
-        "BK1201", "BK1202", "BK1203", "BK1204", "BK1205", "BK1206", "BK1207", "BK1208",
-        "BK1209", "BK1210", "BK1211", "BK1212", "BK1213", "BK1214", "BK1215", "BK1216",
-        "BK1217", "BK1218", "BK1219", "BK1220", "BK0427", "BK0428", "BK0429", "BK0437",
-        "BK0438", "BK0448", "BK0450", "BK0451", "BK0456", "BK0457", "BK0459", "BK0464",
-        "BK0465", "BK0470", "BK0471", "BK0473", "BK0474", "BK0475", "BK0478", "BK0479",
-        "BK0480", "BK0481", "BK0486", "BK0735", "BK0736", "BK0737", "BK1037", "BK1038",
-        "BK1238", "BK1326", "BK1327", "BK1331", "BK1338", "BK1340", "BK1408", "BK1575",
-        "BK1591",
+    "industry": _EM_L1_CODES + (
+        "BK0428", "BK0448", "BK0450", "BK0451", "BK0457", "BK0459",
+        "BK0465", "BK0473", "BK0474", "BK0480", "BK0481", "BK0735",
+        "BK0736", "BK0737", "BK1032", "BK1033", "BK1037", "BK1038",
+        "BK1238", "BK1326", "BK1327", "BK1331", "BK1338", "BK1340",
+        "BK1408", "BK1575", "BK1591",
     ),
+    "industry_l1": _EM_L1_CODES,
     "concept": (
-        "BK0800", "BK0815", "BK0816", "BK0853", "BK0865", "BK0896", "BK0917", "BK0968",
-        "BK0981", "BK0999", "BK1007", "BK1031", "BK1090", "BK1111", "BK1128", "BK1136",
-        "BK1145", "BK1158", "BK1173", "BK1184", "BK1186", "BK1190", "BK1646", "BK1650",
-        "BK0596", "BK0804", "BK0867",
+        "BK0800", "BK0917", "BK0968", "BK1031", "BK1090", "BK1111",
+        "BK1128", "BK1136", "BK1145", "BK1173", "BK1184", "BK1190",
+        "BK1646", "BK1650", "BK0578", "BK0854", "BK0963", "BK1155",
+        "BK1162", "BK1170", "BK1175", "BK1178", "BK1182", "BK1188",
+        "BK0722", "BK0853", "BK0865", "BK0981",
     ),
 }
 
@@ -130,6 +185,8 @@ _em_clist_backoff = swr.BackoffPolicy(1, 300.0)
 # (source, category) -> daily state dict
 _store: dict[tuple[str, str], dict] = {}
 _last_fetch_ts: dict[tuple[str, str], float] = {}
+# (source, category, code, limit) -> (monotonic_ts, payload)
+_stocks_cache: dict[tuple[str, str, str, int], tuple[float, dict]] = {}
 
 _sampler_stop = threading.Event()
 _sampler_thread: threading.Thread | None = None
@@ -141,6 +198,7 @@ def _reset_state() -> None:
     with _state_lock:
         _store.clear()
         _last_fetch_ts.clear()
+        _stocks_cache.clear()
     for policy in _backoffs.values():
         policy.reset()
     _em_clist_backoff.reset()
@@ -182,6 +240,40 @@ def _clamp_slot_idx(hm: str | None) -> int:
     return len(SLOTS) - 1
 
 
+def strip_roman_suffix(name: str) -> str:
+    """去掉东财行业名尾部的 Ⅰ/Ⅱ/Ⅲ 罗马层级后缀。"""
+    s = str(name or "").strip()
+    cleaned = _ROMAN_SUFFIX_RE.sub("", s).strip()
+    return cleaned or s
+
+
+def _roman_rank(name: str) -> int:
+    s = str(name or "").strip()
+    if s.endswith("Ⅲ"):
+        return 3
+    if s.endswith("Ⅱ"):
+        return 2
+    if s.endswith("Ⅰ"):
+        return 1
+    return 0
+
+
+def _em_stock_code(raw_code: str, market_flag) -> tuple[str | None, bool]:
+    c = str(raw_code or "").strip()
+    if not c or not c.isdigit():
+        return None, False
+    if str(market_flag) == "1":
+        full = f"sh{c}"
+        return full, len(c) == 6 and c.startswith("6")
+    if str(market_flag) == "0":
+        if len(c) == 6 and c.startswith(("0", "3")):
+            return f"sz{c}", True
+        if len(c) == 6 and c.startswith(("4", "8", "9")):
+            return f"bj{c}", False
+        return f"sz{c}", False
+    return None, False
+
+
 def _cache_dir() -> Path:
     from . import data as engine_data
     d = Path(engine_data.CACHE_DIR) / "display"
@@ -203,7 +295,6 @@ def _load_disk_state(source: str, category: str) -> dict | None:
         return None
     if not isinstance(raw.get("sectors"), dict) or not isinstance(raw.get("series"), dict):
         return None
-    # 将 series 的槽位键统一转成 int
     series: dict[str, dict[int, float]] = {}
     for code, pts in raw["series"].items():
         if not isinstance(pts, dict):
@@ -337,7 +428,6 @@ def _em_get_json(url: str, params: dict) -> dict:
         r.raise_for_status()
         return r.json()
     except Exception:
-        # 东财边缘节点偶发断连时刷新会话供下次调用重建连接
         _get_em_session(refresh=True)
         raise
 
@@ -355,6 +445,9 @@ def _parse_em_row(item: dict) -> tuple[dict | None, float]:
     med_raw = _finite(item.get("f78"))
     small_raw = _finite(item.get("f84"))
     ts = _finite(item.get("f124")) or 0.0
+    leader_name = str(item.get("f128") or "").strip() or None
+    leader_code, _ = _em_stock_code(item.get("f140"), item.get("f141"))
+    leader_pct = _finite(item.get("f136"))
     return {
         "code": code,
         "name": name,
@@ -367,16 +460,15 @@ def _parse_em_row(item: dict) -> tuple[dict | None, float]:
         "small_net": round(small_raw / 1e8, 2) if small_raw is not None else None,
         "in_amount": None,
         "out_amount": None,
-        "leader_code": None,
-        "leader_name": None,
-        "leader_pct": None,
+        "leader_code": leader_code,
+        "leader_name": leader_name,
+        "leader_pct": round(leader_pct, 2) if leader_pct is not None else None,
     }, ts
 
 
 def _fetch_em_ulist_batch(codes: list[str], fields: str) -> tuple[dict[str, dict], float]:
     rows: dict[str, dict] = {}
     latest_ts = 0.0
-    # 单批最多 60 个，避免 URL 过长
     for i in range(0, len(codes), 60):
         chunk = codes[i:i + 60]
         if not chunk:
@@ -396,49 +488,58 @@ def _fetch_em_ulist_batch(codes: list[str], fields: str) -> tuple[dict[str, dict
 
 
 def _fetch_em_snapshot(category: str, fs: str, top_n: int, pinned: list[str]) -> tuple[str, str, int, dict[str, dict]]:
-    pz = max(EM_RANK_FETCH_SIZE, top_n)
-    fields = "f12,f14,f3,f62,f66,f72,f78,f84,f184,f124"
+    fields = "f12,f14,f3,f62,f66,f72,f78,f84,f184,f124,f128,f140,f141,f136"
     rows: dict[str, dict] = {}
     latest_ts = 0.0
 
-    if not _em_clist_backoff.blocked():
-        common = {
-            "pn": 1, "pz": pz, "np": 1, "fltt": 2, "invt": 2,
-            "fid": "f62", "fs": fs, "fields": fields,
-        }
-        try:
-            in_payload = _em_get_json(_EM_CLIST_URL, {**common, "po": 1})
-            out_payload = _em_get_json(_EM_CLIST_URL, {**common, "po": 0})
-            for payload in (in_payload, out_payload):
-                for item in (payload.get("data") or {}).get("diff") or []:
-                    parsed, ts = _parse_em_row(item)
-                    if parsed is not None:
-                        rows[parsed["code"]] = parsed
-                        if ts > latest_ts:
-                            latest_ts = ts
-            if rows:
-                _em_clist_backoff.record_success()
-        except Exception:
-            _em_clist_backoff.record_failure()
-            log.warning("东财 clist/get 不可用，降级为批量 ulist.np/get (%s)", category)
-
-    if not rows:
-        # 降级路径：核心板块清单 + 用户星标，单次批量 ulist.np/get 获取，不受 clist 频控影响
-        fallback_codes: list[str] = list(_EM_FALLBACK_CODES.get(category, ()))
+    # 一级行业（31 大类）固定清单直接单次批量 ulist 拉取，既全量又不受 clist 频控影响
+    if category == "industry_l1":
+        codes = list(_EM_L1_CODES)
         for c in pinned:
-            if c not in fallback_codes:
-                fallback_codes.append(c)
-        rows, latest_ts = _fetch_em_ulist_batch(fallback_codes, fields)
+            if c not in codes:
+                codes.append(c)
+        rows, latest_ts = _fetch_em_ulist_batch(codes, fields)
     else:
-        missing_pinned = [c for c in pinned if c not in rows]
-        if missing_pinned:
+        # 概念需过滤非题材大池子、全部行业需去重 Ⅱ/Ⅲ 同名独生子，故适当放大页宽
+        pz = max(48 if category == "concept" else 36, top_n * 3, EM_RANK_FETCH_SIZE)
+        if not _em_clist_backoff.blocked():
+            common = {
+                "pn": 1, "pz": pz, "np": 1, "fltt": 2, "invt": 2,
+                "fid": "f62", "fs": fs, "fields": fields,
+            }
             try:
-                p_rows, p_ts = _fetch_em_ulist_batch(missing_pinned, fields)
-                rows.update(p_rows)
-                if p_ts > latest_ts:
-                    latest_ts = p_ts
+                in_payload = _em_get_json(_EM_CLIST_URL, {**common, "po": 1})
+                out_payload = _em_get_json(_EM_CLIST_URL, {**common, "po": 0})
+                for payload in (in_payload, out_payload):
+                    for item in (payload.get("data") or {}).get("diff") or []:
+                        parsed, ts = _parse_em_row(item)
+                        if parsed is not None:
+                            rows[parsed["code"]] = parsed
+                            if ts > latest_ts:
+                                latest_ts = ts
+                if rows:
+                    _em_clist_backoff.record_success()
             except Exception:
-                log.warning("东财星标板块批量补拉失败: %s", missing_pinned, exc_info=True)
+                _em_clist_backoff.record_failure()
+                log.warning("东财 clist/get 不可用，降级为批量 ulist.np/get (%s)", category)
+
+        if not rows:
+            fallback_codes: list[str] = list(_EM_FALLBACK_CODES.get(category, ()))
+            for c in pinned:
+                if c not in fallback_codes:
+                    fallback_codes.append(c)
+            rows, latest_ts = _fetch_em_ulist_batch(fallback_codes, fields)
+        else:
+            missing_pinned = [c for c in pinned if c not in rows]
+            if missing_pinned:
+                try:
+                    p_rows, p_ts = _fetch_em_ulist_batch(missing_pinned, fields)
+                    rows.update(p_rows)
+                    if p_ts > latest_ts:
+                        latest_ts = p_ts
+                except Exception:
+                    log.warning("东财星标板块批量补拉失败: %s", missing_pinned, exc_info=True)
+
     if not rows:
         raise RuntimeError("东财板块资金快照为空")
     dt = datetime.fromtimestamp(latest_ts, tz=_TZ) if latest_ts > 0 else _now_shanghai()
@@ -480,9 +581,9 @@ def _fetch_em_fflow(code: str) -> tuple[str | None, dict[int, float]]:
 # ---------- 新浪财经抓取 ----------
 
 
-def _sina_get_json(params: dict) -> list:
+def _sina_get_json(url_base: str, params: dict) -> list:
     _throttle_fn(SINA_THROTTLE_S)
-    url = f"{_SINA_BKZJ_URL}?{urllib.parse.urlencode(params)}"
+    url = f"{url_base}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers=_SINA_HEADERS)
     with urllib.request.urlopen(req, timeout=10) as resp:
         text = resp.read().decode("utf-8", errors="replace")
@@ -526,11 +627,10 @@ def _fetch_sina_snapshot(fenlei: str) -> tuple[str, str, int, dict[str, dict]]:
     batches = [
         {"page": 1, "num": 100, "sort": "netamount", "asc": 0, "fenlei": fenlei},
     ]
-    # 概念板块超过 100 条，额外取净流出前列确保负向榜完整
     if fenlei == "1":
         batches.append({"page": 1, "num": 40, "sort": "netamount", "asc": 1, "fenlei": fenlei})
     for params in batches:
-        for item in _sina_get_json(params):
+        for item in _sina_get_json(_SINA_BKZJ_URL, params):
             parsed = _parse_sina_row(item)
             if parsed is not None:
                 rows[parsed["code"]] = parsed
@@ -543,7 +643,60 @@ def _fetch_sina_snapshot(fenlei: str) -> tuple[str, str, int, dict[str, dict]]:
     return trade_date, update_time, minute_idx, rows
 
 
-# ---------- 合并、回补与响应构建 ----------
+# ---------- 行业去重、概念过滤与响应构建 ----------
+
+
+def _prepare_display_sectors(source: str, category: str, sectors: dict[str, dict],
+                             pinned: list[str]) -> dict[str, dict]:
+    """按来源与分类过滤及清洗展示板块集合：
+    - eastmoney/concept：排除非题材大池子（用户显式星标的除外）；
+    - eastmoney/industry & industry_l1：合并成分完全相同的同名 Ⅱ/Ⅲ 独生子板块，并清理冗余罗马数字后缀。
+    """
+    pinned_set = set(pinned)
+    if source != "eastmoney":
+        return {c: dict(r) for c, r in sectors.items()}
+
+    if category == "concept":
+        return {
+            c: dict(r)
+            for c, r in sectors.items()
+            if c in pinned_set or r.get("name") not in _EM_CONCEPT_EXCLUDED_NAMES
+        }
+
+    # industry / industry_l1：按去掉 Ⅰ/Ⅱ/Ⅲ 的基础名分组，合并同值重复层级并清理后缀
+    groups: dict[str, list[dict]] = {}
+    for r in sectors.values():
+        base = strip_roman_suffix(r.get("name", ""))
+        groups.setdefault(base, []).append(dict(r))
+
+    out: dict[str, dict] = {}
+    for base, items in groups.items():
+        # 优先保留星标项、无后缀项（一级 > 二级 Ⅱ > 三级 Ⅲ）、代码靠前者
+        items.sort(key=lambda x: (
+            0 if x["code"] in pinned_set else 1,
+            _roman_rank(x.get("name", "")),
+            x["code"],
+        ))
+        kept: list[dict] = []
+        for cand in items:
+            dup = False
+            for prev in kept:
+                same_net = abs(cand["net"] - prev["net"]) <= 0.02
+                same_pct = (
+                    cand.get("pct") is None
+                    or prev.get("pct") is None
+                    or abs(cand["pct"] - prev["pct"]) <= 0.05
+                )
+                if same_net and same_pct:
+                    dup = True
+                    break
+            if not dup:
+                kept.append(cand)
+        if len(kept) == 1:
+            kept[0]["name"] = base
+        for r in kept:
+            out[r["code"]] = r
+    return out
 
 
 def _merge_snapshot(source: str, category: str, trade_date: str, update_time: str,
@@ -571,16 +724,17 @@ def _merge_snapshot(source: str, category: str, trade_date: str, update_time: st
     return state
 
 
-def _select_ranked_codes(state: dict, top_n: int, pinned: list[str]) -> tuple[list[dict], list[dict], list[dict], list[str]]:
-    sectors = list(state["sectors"].values())
+def _select_ranked_codes(source: str, category: str, state: dict, top_n: int,
+                         pinned: list[str]) -> tuple[dict[str, dict], list[dict], list[dict], list[dict], list[str]]:
+    clean_map = _prepare_display_sectors(source, category, state["sectors"], pinned)
+    sectors = list(clean_map.values())
     pos = sorted([r for r in sectors if r["net"] > 0], key=lambda r: (-r["net"], r["code"]))
     neg = sorted([r for r in sectors if r["net"] < 0], key=lambda r: (r["net"], r["code"]))
     top_in = pos[:top_n]
     top_out = neg[:top_n]
-    # 若市场一边倒导致某一侧不足，不硬塞另一侧，真实呈现当日结构
     pinned_rows: list[dict] = []
     for code in pinned:
-        row = state["sectors"].get(code)
+        row = clean_map.get(code)
         if row is not None:
             pinned_rows.append(row)
     plot_codes: list[str] = []
@@ -588,7 +742,7 @@ def _select_ranked_codes(state: dict, top_n: int, pinned: list[str]) -> tuple[li
         for r in grp:
             if r["code"] not in plot_codes:
                 plot_codes.append(r["code"])
-    return top_in, top_out, pinned_rows, plot_codes
+    return clean_map, top_in, top_out, pinned_rows, plot_codes
 
 
 def _apply_em_backfill_one(category: str, code: str, expected_date: str) -> bool:
@@ -654,7 +808,9 @@ def _build_payload(source: str, category: str, state: dict, top_n: int,
                    backfill_pending: int = 0) -> dict:
     meta = SOURCE_META[source]
     cat_label = next(cl for cid, cl, _ in meta["categories"] if cid == category)
-    top_in, top_out, pinned_rows, plot_codes = _select_ranked_codes(state, top_n, pinned)
+    clean_map, top_in, top_out, pinned_rows, plot_codes = _select_ranked_codes(
+        source, category, state, top_n, pinned
+    )
     in_set = {r["code"] for r in top_in}
     out_set = {r["code"] for r in top_out}
 
@@ -663,7 +819,7 @@ def _build_payload(source: str, category: str, state: dict, top_n: int,
 
     series_out: dict[str, dict] = {}
     for code in plot_codes:
-        row = state["sectors"].get(code)
+        row = clean_map.get(code)
         if not row:
             continue
         pts_map = state["series"].get(code) or {}
@@ -680,10 +836,7 @@ def _build_payload(source: str, category: str, state: dict, top_n: int,
         }
 
     catalog = sorted(
-        (
-            {"code": r["code"], "name": r["name"], "net": r["net"], "pct": r["pct"]}
-            for r in state["sectors"].values()
-        ),
+        (_row_view(r) for r in clean_map.values()),
         key=lambda x: (-x["net"], x["code"]),
     )
 
@@ -705,7 +858,7 @@ def _build_payload(source: str, category: str, state: dict, top_n: int,
         "supports_backfill": meta["supports_backfill"],
         "backfill_pending": backfill_pending,
         "sample_count": len(state["sample_slots"]),
-        "total_sectors": len(state["sectors"]),
+        "total_sectors": len(clean_map),
         "degraded": degraded,
         "stale": stale,
         "slots": list(SLOTS),
@@ -721,7 +874,7 @@ def get_sector_flow(
     *,
     source: str = "eastmoney",
     category: str = "industry",
-    top_n: int = 8,
+    top_n: int = 5,
     pinned: list[str] | tuple[str, ...] | None = None,
     force: bool = False,
     allow_bg_backfill: bool = True,
@@ -782,7 +935,7 @@ def get_sector_flow(
     # 东财按需节流回补当日 1 分钟盘中资金流曲线
     backfill_pending = 0
     if src == "eastmoney" and not _backoffs["eastmoney"].blocked():
-        _, _, _, plot_codes = _select_ranked_codes(state, top_clamped, pinned_clean)
+        _, _, _, _, plot_codes = _select_ranked_codes(src, cat, state, top_clamped, pinned_clean)
         missing = [c for c in plot_codes if c not in state["backfilled"]]
         if missing:
             sync_batch = missing[:EM_SYNC_BACKFILL_LIMIT]
@@ -804,6 +957,171 @@ def get_sector_flow(
         src, cat, state, top_clamped, pinned_clean,
         stale=stale, degraded=degraded, backfill_pending=backfill_pending,
     )
+
+
+# ---------- 板块内净流入 / 净流出前 N 个股明细 ----------
+
+
+def _parse_em_stock_row(item: dict) -> dict | None:
+    code, can_kline = _em_stock_code(item.get("f12"), item.get("f13"))
+    name = str(item.get("f14") or "").strip()
+    net_raw = _finite(item.get("f62"))
+    if not code or not name or net_raw is None:
+        return None
+    price = _finite(item.get("f2"))
+    pct = _finite(item.get("f3"))
+    net_pct = _finite(item.get("f184"))
+    return {
+        "code": code,
+        "name": name,
+        "price": round(price, 2) if price is not None else None,
+        "pct": round(pct, 2) if pct is not None else None,
+        "net": round(net_raw / 1e8, 2),
+        "net_pct": round(net_pct, 2) if net_pct is not None else None,
+        "can_kline": can_kline,
+    }
+
+
+def _parse_sina_stock_row(item: dict) -> dict | None:
+    code = str(item.get("symbol") or "").strip().lower()
+    name = str(item.get("name") or "").strip()
+    net_raw = _finite(item.get("netamount"))
+    if not code or not name or net_raw is None:
+        return None
+    price = _finite(item.get("trade"))
+    pct_raw = _finite(item.get("changeratio"))
+    ratio_raw = _finite(item.get("ratioamount"))
+    can_kline = code.startswith(("sh", "sz")) and len(code) == 8 and code[2] in ("0", "3", "6")
+    return {
+        "code": code,
+        "name": name,
+        "price": round(price, 2) if price is not None else None,
+        "pct": round(pct_raw * 100.0, 2) if pct_raw is not None else None,
+        "net": round(net_raw / 1e8, 2),
+        "net_pct": round(ratio_raw * 100.0, 2) if ratio_raw is not None else None,
+        "can_kline": can_kline,
+    }
+
+
+def _fetch_em_sector_stocks(code: str, limit: int) -> dict:
+    fields = "f12,f13,f14,f2,f3,f62,f184"
+    common = {
+        "pn": 1, "pz": limit, "np": 1, "fltt": 2, "invt": 2,
+        "fid": "f62", "fs": f"b:{code}", "fields": fields,
+    }
+    if not _em_clist_backoff.blocked():
+        try:
+            in_p = _em_get_json(_EM_CLIST_URL, {**common, "po": 1})
+            out_p = _em_get_json(_EM_CLIST_URL, {**common, "po": 0})
+            in_rows = [
+                r for r in (_parse_em_stock_row(x) for x in (in_p.get("data") or {}).get("diff") or [])
+                if r is not None and r["net"] > 0
+            ][:limit]
+            out_rows = [
+                r for r in (_parse_em_stock_row(x) for x in (out_p.get("data") or {}).get("diff") or [])
+                if r is not None and r["net"] < 0
+            ][:limit]
+            _em_clist_backoff.record_success()
+            return {
+                "mode": "real",
+                "available": True,
+                "degraded": False,
+                "source": "eastmoney",
+                "code": code,
+                "top_inflow": in_rows,
+                "top_outflow": out_rows,
+                "fallback_leader": None,
+                "note": "",
+            }
+        except Exception:
+            _em_clist_backoff.record_failure()
+            log.warning("东财板块成分股 clist/get 受限 (%s)，回退领涨股提示", code)
+
+    # clist 受限时从已有缓存或单次 ulist 取领涨股兜底
+    leader = None
+    for cat in ("industry", "industry_l1", "concept"):
+        st = _get_or_load_state("eastmoney", cat)
+        row = (st or {}).get("sectors", {}).get(code)
+        if row and row.get("leader_name"):
+            lcode = row.get("leader_code")
+            leader = {
+                "code": lcode,
+                "name": row["leader_name"],
+                "pct": row.get("leader_pct"),
+                "can_kline": bool(lcode and lcode.startswith(("sh", "sz")) and len(lcode) == 8 and lcode[2] in ("0", "3", "6")),
+            }
+            break
+    return {
+        "mode": "real",
+        "available": True,
+        "degraded": True,
+        "source": "eastmoney",
+        "code": code,
+        "top_inflow": [],
+        "top_outflow": [],
+        "fallback_leader": leader,
+        "note": "东财成分股资金排行当前受上游频控暂不可用" + ("，以下仅展示板块领涨股" if leader else ""),
+    }
+
+
+def _fetch_sina_sector_stocks(fenlei: str, code: str, limit: int) -> dict:
+    bankuai = f"{fenlei}/{code}"
+    in_raw = _sina_get_json(_SINA_BK_STOCKS_URL, {
+        "page": 1, "num": limit, "sort": "netamount", "asc": 0, "bankuai": bankuai,
+    })
+    out_raw = _sina_get_json(_SINA_BK_STOCKS_URL, {
+        "page": 1, "num": limit, "sort": "netamount", "asc": 1, "bankuai": bankuai,
+    })
+    in_rows = [
+        r for r in (_parse_sina_stock_row(x) for x in in_raw)
+        if r is not None and r["net"] > 0
+    ][:limit]
+    out_rows = [
+        r for r in (_parse_sina_stock_row(x) for x in out_raw)
+        if r is not None and r["net"] < 0
+    ][:limit]
+    return {
+        "mode": "real",
+        "available": True,
+        "degraded": False,
+        "source": "sina",
+        "code": code,
+        "top_inflow": in_rows,
+        "top_outflow": out_rows,
+        "fallback_leader": None,
+        "note": "",
+    }
+
+
+def get_sector_stocks(
+    *,
+    source: str = "eastmoney",
+    category: str = "industry",
+    code: str = "",
+    limit: int = 3,
+) -> dict:
+    """获取指定板块内净流入前 N 与净流出前 N 个股（按板块 60 秒内存缓存）。"""
+    src, cat, _, param = _normalize_source_category(source, category)
+    code_clean = str(code or "").strip()
+    pat = _EM_CODE_RE if src == "eastmoney" else _SINA_CODE_RE
+    if not code_clean or not pat.fullmatch(code_clean):
+        raise ValueError(f"invalid sector code for {src}: {code}")
+    lim = max(1, min(10, int(limit)))
+    cache_key = (src, cat, code_clean, lim)
+    now_m = time.monotonic()
+    with _state_lock:
+        cached = _stocks_cache.get(cache_key)
+    if cached is not None and (now_m - cached[0]) < STOCKS_TTL_S:
+        return cached[1]
+
+    if src == "eastmoney":
+        result = _fetch_em_sector_stocks(code_clean, lim)
+    else:
+        result = _fetch_sina_sector_stocks(param, code_clean, lim)
+
+    with _state_lock:
+        _stocks_cache[cache_key] = (time.monotonic(), result)
+    return result
 
 
 # ---------- 轻量盘中后台采样器（确保新浪与东财在开盘后持续累积曲线） ----------
@@ -838,7 +1156,7 @@ def start_sampler(is_cn_open_fn: Callable[[], bool]) -> bool:
                         if now_m - last_em >= 120.0 and not _backoffs["eastmoney"].blocked():
                             last_em = now_m
                             try:
-                                tdate, utime, midx, rows = _fetch_em_snapshot("industry", "m:90+t:2", 8, [])
+                                tdate, utime, midx, rows = _fetch_em_snapshot("industry", "m:90+t:2", 5, [])
                                 _backoffs["eastmoney"].record_success()
                                 _merge_snapshot("eastmoney", "industry", tdate, utime, midx, rows)
                                 with _state_lock:

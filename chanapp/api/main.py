@@ -722,7 +722,7 @@ def api_market_volume(force: bool = Query(False)):
 def api_sector_flow(
     source: str = Query("eastmoney"),
     category: str = Query("industry"),
-    top: int = Query(8, ge=3, le=15),
+    top: int = Query(5, ge=3, le=15),
     pinned: str = Query(""),
     force: bool = Query(False),
 ):
@@ -746,6 +746,31 @@ def api_sector_flow(
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=502, detail="板块资金暂不可用") from e
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/sector-flow/stocks")
+def api_sector_flow_stocks(
+    source: str = Query("eastmoney"),
+    category: str = Query("industry"),
+    code: str = Query(...),
+    limit: int = Query(3, ge=1, le=10),
+):
+    """板块内净流入/净流出前 N 个股资金明细（按需点击加载，不经 K 线事实库）。"""
+    if engine_data.is_demo():
+        return JSONResponse(
+            {"mode": "demo", "available": False, "source": source, "code": code,
+             "top_inflow": [], "top_outflow": [], "fallback_leader": None, "note": ""},
+            headers={"Cache-Control": "no-store"},
+        )
+    try:
+        body = engine_sector_flow.get_sector_stocks(
+            source=source, category=category, code=code, limit=limit,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail="板块个股明细暂不可用") from e
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 

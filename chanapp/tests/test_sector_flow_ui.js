@@ -77,18 +77,24 @@ const byPctAsc = sf.sortTableRows(sf.filterTableRows(sampleData, 'all', '', []),
 assert.equal(byPctAsc[0].code, 'BK0438');
 assert.equal(byPctAsc[byPctAsc.length - 1].code, 'BK1207');
 
-// 7. HTML / 三视图协同契约
+// 7. HTML / 三视图协同与简化控件契约
 for (const id of [
   'navSectorFlow', 'sfHeader', 'sfSourceSeg', 'sfCategorySeg', 'sfCaliberTag',
   'sfLivePill', 'sfRefreshBtn', 'sectorFlowView', 'sfCanvas', 'sfChartTitle',
-  'sfChartUpdate', 'sfTopSeg', 'sfStepSeg', 'sfTablePanel', 'sfSearchInput', 'sfTbody',
+  'sfChartUpdate', 'sfTopSeg', 'sfTablePanel', 'sfSearchInput', 'sfTbody',
 ]) {
   assert.match(html, new RegExp('id="' + id + '"'), 'index.html 必须包含 #' + id);
 }
+assert.ok(!html.includes('id="sfStepSeg"'), '应移除 5分/1分 粒度切换，统一展示 1 分钟数据');
+assert.ok(!html.includes('data-top="8"'), '展示条数只保留前5/后5与前10/后10');
+assert.match(html, /data-top="5"/);
+assert.match(html, /data-top="10"/);
+assert.deepEqual(sf.SOURCE_CATEGORIES.eastmoney.map(c => c.id), ['industry', 'industry_l1', 'concept']);
 assert.match(html, /data-source="eastmoney"/, '必须提供东方财富源切换钮');
 assert.match(html, /data-source="sina"/, '必须提供新浪财经源切换钮');
 assert.match(html, /<script src="\/sector_flow\.js"><\/script>/, 'index.html 必须引入 sector_flow.js');
 assert.match(appJs, /ChanSectorFlow\.init/, 'app.js 必须初始化 ChanSectorFlow');
+assert.match(appJs, /openCode:\s*openCode[\s\S]*ChanSectorFlow|ChanSectorFlow\.init\(\{\s*openCode:\s*openCode/, 'app.js 必须向 ChanSectorFlow 传入 openCode 以便点击个股跳 K 线');
 assert.match(appJs, /ChanSectorFlow\.onSession/, 'app.js 必须向 ChanSectorFlow 同步交易时段与 demo 状态');
 assert.match(appJs, /ChanSectorFlow\.redraw/, 'app.js 主题切换必须重绘板块资金图');
 assert.match(mvJs, /ChanSectorFlow\.leave/, '切到大盘量能时必须退出板块资金视图');

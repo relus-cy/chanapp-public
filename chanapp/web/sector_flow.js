@@ -16,9 +16,11 @@
   }
 
   var PREFS_STORAGE_KEY = 'chanapp-sf-prefs';
+  var STOCKS_CACHE_MS = 60000;
   var SOURCE_CATEGORIES = {
     eastmoney: [
-      { id: 'industry', label: '行业板块' },
+      { id: 'industry', label: '全部行业' },
+      { id: 'industry_l1', label: '一级行业' },
       { id: 'concept', label: '概念板块' },
     ],
     sina: [
@@ -256,10 +258,11 @@
     cnOpen: false,
     source: 'eastmoney',    // 'eastmoney' | 'sina'
     category: 'industry',
-    topN: 8,                // 5 | 8 | 10
-    stepMin: 5,             // 5 | 1
+    topN: 5,                // 5 | 10
     pinnedByScope: {},      // 'source:category' -> [code, ...]
     dataByScope: {},        // 'source:category' -> payload
+    stocksByKey: {},        // 'source:category:code' -> { ts, loading, error, data }
+    expandedCode: null,     // 明细表中当前展开个股前 3 的板块代码
     loading: false,
     error: null,
     selectedCode: null,     // 点击锁定的板块代码
@@ -310,7 +313,6 @@
         source: st.source,
         category: st.category,
         topN: st.topN,
-        stepMin: st.stepMin,
         pinnedByScope: st.pinnedByScope,
       }));
     } catch (_) {}
@@ -403,12 +405,6 @@
     if (topSeg) {
       topSeg.querySelectorAll('button').forEach(function (b) {
         b.classList.toggle('active', Number(b.dataset.top) === st.topN);
-      });
-    }
-    var stepSeg = el('sfStepSeg');
-    if (stepSeg) {
-      stepSeg.querySelectorAll('button').forEach(function (b) {
-        b.classList.toggle('active', Number(b.dataset.step) === st.stepMin);
       });
     }
   }
@@ -521,8 +517,7 @@
       var s = data.series[code];
       var row = rowMap[code];
       if (!s || !s.points || !s.points.length) return;
-      var step = data.supports_backfill ? st.stepMin : 1;
-      var pts = downsamplePoints(s.points, step);
+      var pts = downsamplePoints(s.points, 1);
       if (!pts.length) return;
       var latestVal = row ? row.net : pts[pts.length - 1][1];
       var rankIdx = latestVal >= 0 ? posRank++ : negRank++;
@@ -977,9 +972,101 @@
     }
     if (el('sfCaliberHelp')) {
       el('sfCaliberHelp').textContent = data.source === 'eastmoney'
-        ? '东方财富口径：主力净流入 = 超大单 + 大单净流入；稳态低频采样快照，冷启动/新进榜板块自动节流回补 09:30 起 1 分钟曲线。'
+        ? '东方财富口径：主力净流入 = 超大单 + 大单净流入（1 分钟原始曲线）；全部行业已自动合并同名 Ⅱ/Ⅲ 独生子并清理后缀，一级行业覆盖 31 大类，概念板块已过滤非题材大池子。'
         : '新浪财经口径：全资金净流入 = 主动买入 − 主动卖出（无大单拆分）；新浪无早盘历史接口，服务运行期间盘中每分钟自动累积采样曲线。';
     }
+  }
+
+  function stocksScopeKey(code) {
+    return st.source + ':' + st.category + ':' + code;
+  }
+
+  function fetchSectorStocks(code) {
+    if (st.demo || !code) return;
+    var key = stocksScopeKey(code);
+    var cur = st.stocksByKey[key];
+    var now = Date.now();
+    if (cur && (cur.loading || (cur.data && (now - cur.ts) < STOCKS_CACHE_MS))) return;
+    var reqSource = st.source;
+    var reqCat = st.category;
+    st.stocksByKey[key] = { ts: now, loading: true, error: null, data: cur ? cur.data : null };
+    render();
+    var params = new URLSearchParams({
+      source: reqSource,
+      category: reqCat,
+      code: code,
+      limit: '3',
+    });
+    fetch('/api/sector-flow/stocks?' + params.toString(), { cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (body) {
+        st.stocksByKey[key] = { ts: Date.now(), loading: false, error: null, data: body };
+      })
+      .catch(function (err) {
+        st.stocksByKey[key] = {
+          ts: Date.now(),
+          loading: false,
+          error: (err && err.message) ? err.message : '拉取失败',
+          data: null,
+        };
+      })
+      .then(function () {
+        if (st.view === 'sector-flow' && st.expandedCode === code) render();
+      });
+  }
+
+  function renderStockItemHtml(stock) {
+    var netCls = (stock.net || 0) >= 0 ? 'up' : 'down';
+    var pctCls = (stock.pct || 0) > 0 ? 'up' : ((stock.pct || 0) < 0 ? 'down' : 'dim');
+    var canOpen = !!(stock.can_kline && stock.code);
+    return '<button type="button" class="sf-stock-btn"' +
+      (canOpen ? (' data-open-stock="' + esc(stock.code) + '" data-open-name="' + esc(stock.name) + '" title="点击跳转到个股分析查看 K 线"') : ' disabled') + '>' +
+      '<span class="sf-stock-nm">' + esc(stock.name) + '</span>' +
+      '<span class="sf-stock-cd mono">' + esc(stock.code || '') + '</span>' +
+      '<span class="sf-stock-metrics">' +
+        '<span class="' + pctCls + '">' + esc(fmtPct(stock.pct)) + '</span>' +
+        '<b class="' + netCls + '">' + esc(fmtSignedYi(stock.net, 2)) + '</b>' +
+        (canOpen ? '<span class="sf-stock-go" aria-hidden="true">›</span>' : '') +
+      '</span>' +
+    '</button>';
+  }
+
+  function renderDetailRowHtml(code) {
+    var entry = st.stocksByKey[stocksScopeKey(code)];
+    if (!entry || entry.loading) {
+      return '<tr class="sf-detail-row"><td colspan="6"><div class="sf-stocks-note">正在加载该板块净流入 / 净流出前 3 个股…</div></td></tr>';
+    }
+    if (entry.error || !entry.data) {
+      return '<tr class="sf-detail-row"><td colspan="6"><div class="sf-stocks-note">成分股资金明细加载失败（' + esc(entry.error || '未知错误') + '）。</div></td></tr>';
+    }
+    var d = entry.data;
+    if (d.degraded) {
+      var leaderHtml = '';
+      if (d.fallback_leader && d.fallback_leader.name) {
+        var ld = d.fallback_leader;
+        var canOpen = !!(ld.can_kline && ld.code);
+        leaderHtml = '<div style="margin-top:6px;max-width:340px">' +
+          '<button type="button" class="sf-stock-btn"' +
+            (canOpen ? (' data-open-stock="' + esc(ld.code) + '" data-open-name="' + esc(ld.name) + '"') : ' disabled') + '>' +
+            '<span class="sf-stock-nm">' + esc(ld.name) + '</span>' +
+            '<span class="sf-stock-cd mono">' + esc(ld.code || '') + '</span>' +
+            '<span class="sf-stock-metrics"><span class="' + ((ld.pct || 0) >= 0 ? 'up' : 'down') + '">' + esc(fmtPct(ld.pct)) + '</span>' +
+            (canOpen ? '<span class="sf-stock-go">›</span>' : '') + '</span>' +
+          '</button></div>';
+      }
+      return '<tr class="sf-detail-row"><td colspan="6"><div class="sf-stocks-note">' + esc(d.note || '成分股明细暂不可用') + '</div>' + leaderHtml + '</td></tr>';
+    }
+    var inList = (d.top_inflow || []).map(renderStockItemHtml).join('') || '<div class="sf-stocks-note">暂无净流入个股</div>';
+    var outList = (d.top_outflow || []).map(renderStockItemHtml).join('') || '<div class="sf-stocks-note">暂无净流出个股</div>';
+    return '<tr class="sf-detail-row"><td colspan="6">' +
+      '<div class="sf-stocks-grid">' +
+        '<div class="sf-stocks-col"><div class="sf-stocks-head in"><span>净流入前 3 个股</span><span class="faint">点击看 K 线</span></div>' + inList + '</div>' +
+        '<div class="sf-stocks-col"><div class="sf-stocks-head out"><span>净流出前 3 个股</span><span class="faint">点击看 K 线</span></div>' + outList + '</div>' +
+      '</div>' +
+    '</td></tr>';
   }
 
   function renderTable(data, focusCode) {
@@ -1029,8 +1116,13 @@
       var statusBadge = inChart
         ? '<span class="mv-tag mv-tag-gold">图中</span>'
         : '<span class="mv-tag mv-tag-flat">点★入图</span>';
-      return '<tr data-code="' + esc(r.code) + '"' + (isSel ? ' class="selected"' : '') + '>' +
+      var isExp = r.code === st.expandedCode;
+      var clsList = [];
+      if (isSel) clsList.push('selected');
+      if (isExp) clsList.push('expanded');
+      var rowHtml = '<tr data-code="' + esc(r.code) + '"' + (clsList.length ? (' class="' + clsList.join(' ') + '"') : '') + '>' +
         '<td><div class="sf-name-cell">' +
+          '<span class="sf-expand-ic" aria-hidden="true">▸</span>' +
           '<button type="button" class="sf-star-btn' + (pinned ? ' on' : '') + '" data-pin="' + esc(r.code) + '" title="' + (pinned ? '取消星标' : '星标并在图中固定展示') + '">' + (pinned ? '★' : '☆') + '</button>' +
           '<span class="sf-bk-name">' + esc(r.name) + '</span>' +
           '<span class="sf-bk-code mono faint">' + esc(r.code) + '</span>' +
@@ -1041,6 +1133,7 @@
         '<td>' + extraHtml + '</td>' +
         '<td>' + statusBadge + '</td>' +
       '</tr>';
+      return isExp ? (rowHtml + renderDetailRowHtml(r.code)) : rowHtml;
     }).join('');
   }
 
@@ -1110,8 +1203,6 @@
       }
       el('sfChartUpdate').textContent = note;
     }
-    var stepSeg = el('sfStepSeg');
-    if (stepSeg) stepSeg.hidden = !data.supports_backfill;
 
     var seriesList = buildPlottedSeries(data);
     var focusCode = resolveFocusCode(seriesList);
@@ -1195,6 +1286,7 @@
       st.source = b.dataset.source;
       ensureValidCategory();
       st.selectedCode = null;
+      st.expandedCode = null;
       st.hoverCode = null;
       st.hoverSlot = null;
       st.error = null;
@@ -1211,6 +1303,7 @@
       if (!b || b.dataset.category === st.category) return;
       st.category = b.dataset.category;
       st.selectedCode = null;
+      st.expandedCode = null;
       st.hoverCode = null;
       st.hoverSlot = null;
       st.error = null;
@@ -1234,17 +1327,6 @@
       syncHeaderControls();
       if (!st.demo) fetchData(false);
       else render();
-    });
-
-    var stepSeg = el('sfStepSeg');
-    if (stepSeg) stepSeg.addEventListener('click', function (e) {
-      var b = e.target.closest('button[data-step]');
-      if (!b) return;
-      var s = Number(b.dataset.step);
-      if (!s || s === st.stepMin) return;
-      st.stepMin = s;
-      savePrefs();
-      render();
     });
 
     var tabSeg = el('sfTableTabSeg');
@@ -1278,6 +1360,15 @@
 
     var tbody = el('sfTbody');
     if (tbody) tbody.addEventListener('click', function (e) {
+      var openBtn = e.target.closest('button[data-open-stock]');
+      if (openBtn) {
+        e.stopPropagation();
+        var sCode = openBtn.dataset.openStock;
+        var sName = openBtn.dataset.openName || sCode;
+        setView('stock');
+        if (st.hooks.openCode) st.hooks.openCode(sCode, sName);
+        return;
+      }
       var pinBtn = e.target.closest('button[data-pin]');
       if (pinBtn) {
         e.stopPropagation();
@@ -1291,10 +1382,14 @@
       if (data && data.series && data.series[code]) {
         st.selectedCode = code;
         st.hoverCode = null;
+      }
+      if (st.expandedCode === code) {
+        st.expandedCode = null;
         render();
       } else {
-        st.selectedCode = code;
-        togglePin(code);
+        st.expandedCode = code;
+        render();
+        fetchSectorStocks(code);
       }
     });
 
@@ -1424,8 +1519,7 @@
       if (saved && typeof saved === 'object') {
         if (saved.source === 'eastmoney' || saved.source === 'sina') st.source = saved.source;
         if (typeof saved.category === 'string') st.category = saved.category;
-        if (saved.topN === 5 || saved.topN === 8 || saved.topN === 10) st.topN = saved.topN;
-        if (saved.stepMin === 1 || saved.stepMin === 5) st.stepMin = saved.stepMin;
+        if (saved.topN === 5 || saved.topN === 10) st.topN = saved.topN;
         if (saved.pinnedByScope && typeof saved.pinnedByScope === 'object') st.pinnedByScope = saved.pinnedByScope;
       }
       ensureValidCategory();

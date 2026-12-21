@@ -4368,6 +4368,7 @@
   }
   if (typeof ChanSectorFlow !== 'undefined' && ChanSectorFlow) {
     ChanSectorFlow.init({
+      openCode: openCode,
       onReturnStock: resizeMainChart,
     });
   }

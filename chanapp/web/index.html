@@ -1399,10 +1399,45 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   .sf-star-btn.on { color: var(--gold); }
   .sf-bk-name { font-weight: 600; color: var(--fg); }
   .sf-bk-code { font-size: 11px; }
+  .sf-expand-ic {
+    display: inline-block; width: 12px; font-size: 10px; color: var(--faint);
+    transition: transform var(--dur-fast) var(--ease), color var(--dur-fast) ease-out;
+    text-align: center; flex-shrink: 0;
+  }
+  tr.expanded .sf-expand-ic { transform: rotate(90deg); color: var(--gold); }
+  table.mv-tbl tbody tr.sf-detail-row { cursor: default; background: var(--bg); }
+  @media (hover:hover) { table.mv-tbl tbody tr.sf-detail-row:hover { background: var(--bg); } }
+  table.mv-tbl tbody tr.sf-detail-row td { padding: 10px 14px 12px 34px; text-align: left; white-space: normal; }
+  .sf-stocks-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .sf-stocks-col {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m);
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .sf-stocks-head {
+    font-size: 11px; font-weight: 600; color: var(--dim); padding-bottom: 5px;
+    border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between;
+  }
+  .sf-stocks-head.in { color: var(--up); }
+  .sf-stocks-head.out { color: var(--down); }
+  .sf-stock-btn {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 6px;
+    background: transparent; border: none; border-radius: var(--radius-xs);
+    text-align: left; cursor: pointer; font-size: 12px; color: var(--fg);
+    transition: background-color var(--dur-fast) ease-out;
+  }
+  .sf-stock-btn:disabled { cursor: default; opacity: .75; }
+  @media (hover:hover) { .sf-stock-btn:not(:disabled):hover { background: var(--raise); } }
+  .sf-stock-nm { font-weight: 600; color: var(--fg); }
+  .sf-stock-cd { font-size: 11px; color: var(--faint); }
+  .sf-stock-metrics { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12px; }
+  .sf-stock-go { color: var(--faint); font-size: 12px; }
+  .sf-stocks-note { font-size: 12px; color: var(--faint); padding: 4px 2px; line-height: 1.5; }
   .sf-empty-row { text-align: center !important; color: var(--faint); padding: 24px 12px !important; }
   @media (max-width: 760px) {
     #sfCanvas { height: 380px; }
     .sf-search-input { width: 130px; }
+    .sf-stocks-grid { grid-template-columns: minmax(0, 1fr); }
+    table.mv-tbl tbody tr.sf-detail-row td { padding: 10px 10px; }
   }
 </style>
 </head>
@@ -1913,13 +1948,8 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
           </div>
           <div class="sf-chart-controls">
             <div class="seg" id="sfTopSeg" role="group" aria-label="展示条数">
-              <button type="button" data-top="5">前5/后5</button>
-              <button type="button" data-top="8" class="active">前8/后8</button>
+              <button type="button" data-top="5" class="active">前5/后5</button>
               <button type="button" data-top="10">前10/后10</button>
-            </div>
-            <div class="seg" id="sfStepSeg" role="group" aria-label="采样粒度">
-              <button type="button" data-step="5" class="active">5分</button>
-              <button type="button" data-step="1">1分</button>
             </div>
           </div>
         </div>
