@@ -13,12 +13,12 @@ from datetime import datetime
 from pathlib import Path
 
 from chanapp.engine.kline import sessions
-from chanapp.engine.kline.providers import baostock_raw, longbridge, mairui, pytdx_raw, yahoo_raw
+from chanapp.engine.kline.providers import baostock_raw, eastmoney_raw, longbridge, mairui, pytdx_raw, yahoo_raw
 from chanapp.engine.kline.rows import (BAR_STATES, PROVENANCE_RANK, SHARES_PER_UNIT, TRADE_STATES,
                                        RawDayRow, RawMinuteRow, market_of)
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "kline_raw"
-NEW_MODULES = (baostock_raw, pytdx_raw, yahoo_raw, longbridge)
+NEW_MODULES = (baostock_raw, eastmoney_raw, pytdx_raw, yahoo_raw, longbridge)
 
 
 def _load(*parts):
@@ -46,6 +46,11 @@ def _yahoo(name):
     return yahoo_raw.YahooRawProvider(fetch=lambda sym, params: payload)
 
 
+def _eastmoney(name):
+    payload = _load("eastmoney", name)
+    return eastmoney_raw.EastmoneyRawProvider(fetch=lambda url, params, timeout: (200, payload))
+
+
 class _LB:
     def __init__(self):
         self.data = {(p, a): _load("longbridge", f"{p}-{a}-700.json")["rows"]
@@ -71,6 +76,10 @@ CASES = [
      RawDayRow, None),
     ("baostock day suspended", lambda: _baostock("day-688981-suspended.json").day_history(
         "sh688981", "2025-08-27", "2025-09-05"), RawDayRow, None),
+    ("eastmoney fund m15 history", lambda: _eastmoney("m15-588710.json").minute_history(
+        "sh588710", "m15", "2026-12-22 09:30", "2026-12-22 15:00", now=LATER), RawMinuteRow, "m15"),
+    ("eastmoney fund m15 live", lambda: _eastmoney("m15-588710.json").minute_live(
+        "sh588710", "m15", now=datetime(2026, 12, 22, 15, 0)), RawMinuteRow, "m15"),
     ("pytdx index day", lambda: _tdx("day-sh000001-202609.json").day_history("sh000001", "2026-09-01", "2026-09-11"),
      RawDayRow, None),
     ("pytdx index m5", lambda: _tdx("m5-sh000001-20260811.json").minute_history(
@@ -138,11 +147,11 @@ class ConformanceTests(unittest.TestCase):
                                     and getattr(v, "CONTRACT_VERSION", None) == version and hasattr(v, "name"))
                 self.assertTrue(provider_cls.name)
         self.assertEqual({m.CONTRACT_VERSION for m in NEW_MODULES},
-                         {"baostock-raw-1", "pytdx-raw-2", "yahoo-raw-1", "longbridge-raw-6"})
+                         {"baostock-raw-2", "eastmoney-raw-1", "pytdx-raw-2", "yahoo-raw-1", "longbridge-raw-6"})
 
     def test_fixtures_carry_no_credentials(self):
         pattern = re.compile(r"(?i)(licence|app_key|app_secret|access_token|authorization|bearer)")
-        for source in ("baostock", "pytdx", "yahoo", "longbridge"):
+        for source in ("baostock", "eastmoney", "pytdx", "yahoo", "longbridge"):
             for path in (FIX / source).glob("*.json"):
                 with self.subTest(str(path.name)):
                     self.assertIsNone(pattern.search(path.read_text()))

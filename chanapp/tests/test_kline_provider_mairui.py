@@ -108,6 +108,34 @@ class MairuiTests(unittest.TestCase):
         row = p.preopen_ref("sh600036", "2026-09-24")
         self.assertEqual((row.provenance, row.pc, row.close), ("preopen", 40.6, None))
 
+    def test_opening_auction_accepts_settled_stock_and_fund(self):
+        payload = {"t": "2026-12-23 09:25:02", "o": 34.88, "h": 34.88, "l": 34.88, "p": 34.88,
+                   "yc": 35.33, "cje": 4897500.0, "v": 1404}
+        p, t = self.provider((200, payload))
+        row = p.opening_auction("sh688432", "2026-12-23", "m15")
+        self.assertEqual(t.calls[0], ("/hsstock/real/time/688432/{L}", {}))
+        self.assertEqual((row.slot_end, row.open, row.close, row.volume, row.volume_unit, row.amount,
+                          row.state, row.trade_state),
+                         ("2026-12-23 09:45", 34.88, 34.88, 1404.0, "lot", 4897500.0, "forming", "traded"))
+        row_m5 = p.opening_auction("sh688432", "2026-12-23", "m5")
+        self.assertEqual(row_m5.slot_end, "2026-12-23 09:35")
+        pf, tf = self.provider(fixture("fd-real-588710.json"))
+        row_f = pf.opening_auction("sh588710", "2026-12-01", "m15")
+        self.assertEqual(tf.calls[0], ("/fd/real/time/588710/{L}", {}))
+        self.assertEqual((row_f.slot_end, row_f.close, row_f.state), ("2026-12-01 09:45", 0.806, "forming"))
+
+    def test_opening_auction_rejects_early_wrong_day_zero_or_index(self):
+        for body in (
+            {"t": "2026-12-23 09:24:59", "p": 34.88, "o": 34.88, "v": 100},
+            {"t": "2026-12-22 09:25:02", "p": 34.88, "o": 34.88, "v": 100},
+            {"t": "2026-12-23 09:25:02", "p": 0, "o": 0, "v": 0},
+        ):
+            p, _ = self.provider((200, body))
+            self.assertIsNone(p.opening_auction("sh688432", "2026-12-23", "m15"))
+        p, t = self.provider((200, {"t": "2026-12-23 09:25:02", "p": 3800.0, "v": 100}))
+        self.assertIsNone(p.opening_auction("sh000001", "2026-12-23", "m15"))
+        self.assertEqual(t.calls, [])
+
     def test_instrument_list_date(self):
         p, t = self.provider(fixture("instr-600036.json"))
         row = p.instrument("sh600036")

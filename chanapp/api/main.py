@@ -47,7 +47,7 @@ demo 模式为 disabled，照常读取）。同一标的重拉在途时读取只
 
 报价：GET /api/quotes?code=（自选报价表，另含不在自选里的当前代码 code；全部代码同一次读事务）、
 GET /api/quote?code=（单代码，页面不再使用，保留兼容）。两个市场的报价行都只取门面 quote（K 线事实派生）的
-price、pct、limit_up、price_time、price_label（最新/昨收；demo 为历史）、stale，事实缺失时价格为空并标
+price、pct、limit_up、price_time、price_label（最新/竞价/昨收；demo 为历史）、stale，事实缺失时价格为空并标
 price_unavailable，不经显示层。
 
 显示层：GET /api/f10?code=（F10+资金流+板块涨幅）。缓存过期先回旧数据并后台异步刷新，仅首冷同步抓取；

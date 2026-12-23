@@ -311,6 +311,19 @@ class ViewContractTests(ViewTests):
         q = views.quote(self.conn, "sh600926", now=datetime(2026, 9, 28, 9, 20))
         self.assertEqual((q["price"], q["price_label"], q["pct"]), (20.0, "昨收", None))
 
+    def test_quote_shows_auction_label_before_0930_and_latest_from_0930(self):
+        facts.commit_minute_rows(self.conn, [minute("2026-09-25 15:00", 20.0, state="closed")],
+                                 item="minute_history", fact_freq=FACT, source="mairui", today="2026-09-28", **KW)
+        self.commit_day([day("2026-09-28", None, 35.33, prov="preopen")], item="preopen_ref")
+        facts.commit_minute_rows(self.conn, [minute("2026-09-28 09:45", 34.88, state="forming")],
+                                 item="minute_live", fact_freq=FACT, source="mairui", today="2026-09-28", **KW)
+        q_auc = views.quote(self.conn, "sh600926", now=datetime(2026, 9, 28, 9, 26))
+        self.assertEqual((q_auc["price"], q_auc["price_label"], q_auc["pct"], q_auc["stale"]),
+                         (34.88, "竞价", -1.27, False))
+        q_live = views.quote(self.conn, "sh600926", now=datetime(2026, 9, 28, 9, 30))
+        self.assertEqual((q_live["price"], q_live["price_label"], q_live["pct"]),
+                         (34.88, "最新", -1.27))
+
     def test_quote_needs_same_day_pc(self):
         self.add_today_minutes()
         q = views.quote(self.conn, "sh600926", now=NOW)

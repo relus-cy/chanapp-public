@@ -85,6 +85,9 @@ _CLOSE_SLOT = {"CN": "15:00", "HK": "16:00"}
 _CN_INDEX = "sh000001"
 _REFETCH_WAIT_CATCHUP_S = 60                 # 手动重拉开始前等在途的请求路径追赶做完的上限
 _PREOPEN_FROM = "09:16"                      # A 股盘前参考价最早可取时点（PREOPEN 轮次与请求路径补取共用）
+_AUCTION_FROM = "09:25:10"                   # A 股开盘集合竞价结果最早可取时点（09:25:00 撮合后留 10 秒落数）
+_AUCTION_END = "09:29:59"                    # 09:30 起切入盘中增量 INTRADAY
+_AUCTION_RETRY_S = 30                        # 开盘集合竞价未落数时的重试间隔（秒）
 MAX_GAP_ATTEMPTS = 5
 _NON_RECOVERY = ("backfill", "rejected")   # 回填类缺口的续传不占用恢复预留额度
 _MAX_WINDOW_SLICES = 40
@@ -302,8 +305,8 @@ def _closing_round(now, market, last) -> bool:
 
 
 def due_modes(now, *, market, is_trading_day, state) -> list:
-    """本轮应执行的取数模式（纯函数）。state：preopen_done、last_preopen、last_intraday、quota_ratio、
-    calendar_date、keepalive_date。
+    """本轮应执行的取数模式（纯函数）。state：preopen_done、last_preopen、auction_done、last_auction、
+    last_intraday、quota_ratio、calendar_date、keepalive_date。
 
     FINALIZE 从首个定稿时点（A 股 20:00、港股 16:30）起到当日结束每轮都给：哪些代码该定稿、何时重试由
     Collector.finalize_due 按（代码，交易日）与事实库判定（计划 2026-09-29 D1），不再按市场锁存。
@@ -314,14 +317,18 @@ def due_modes(now, *, market, is_trading_day, state) -> list:
     if not is_trading_day:
         modes.append("BACKFILL")
     else:
+        hms = now.strftime("%H:%M:%S")
         last_pre = state.get("last_preopen")
         if (market == "CN" and _PREOPEN_FROM <= hhmm <= "09:29" and not state.get("preopen_done")
                 and (last_pre is None or (now - last_pre).total_seconds() >= 60)):
             modes.append("PREOPEN")                   # 每分钟至多一轮，只重试未确认的标的
+        last_auc = state.get("last_auction")
+        if (market == "CN" and _AUCTION_FROM <= hms <= _AUCTION_END and not state.get("auction_done")
+                and (last_auc is None or (now - last_auc).total_seconds() >= _AUCTION_RETRY_S)):
+            modes.append("AUCTION")                   # 09:25 开盘竞价：未落数的标的每 30 秒重试，09:30 切盘中
         # 窗口含收盘后 1 分钟（取最后一根 bar 的定格），按秒比较：11:31:30 已在窗口外
         windows = ((("09:30:00", "11:31:00"), ("13:00:00", "15:01:00")) if market == "CN"
                    else (("09:30:00", "12:01:00"), ("13:00:00", "16:11:00")))
-        hms = now.strftime("%H:%M:%S")
         last = state.get("last_intraday")
         if any(start <= hms <= end for start, end in windows):
             interval = config.INTRADAY_INTERVAL_HK_S if market == "HK" else config.INTRADAY_INTERVAL_S
@@ -2018,6 +2025,62 @@ class Collector:
         self.preopen(due, now, active=active)
         return due
 
+    def auction_done(self, code, today) -> bool:
+        """开盘集合竞价是否已落库：当日已有当前分钟粒度的可读 bar（或该标的未启用分钟）即视为完成。"""
+        fact = self._fact_freq(code)
+        if fact is None:
+            return True
+        return bool(facts.read_minute_rows(self.conn(), code, fact, f"{today} 00:00", f"{today} 23:59"))
+
+    def auction(self, codes, now, *, active=None) -> set:
+        """A 股开盘集合竞价（09:25）：经 PREOPEN_REF 实时快照写入当日首根 forming 分钟 bar，
+        09:30 起由盘中增量同槽覆盖。返回写入后库内已有当日分钟 bar 的标的集合。"""
+        today = now.date().isoformat()
+        done = set()
+        for code in codes:
+            if not self._has_preopen_binding(code) or (active is not None and not active(code)):
+                continue
+            fact = self._fact_freq(code)
+            if fact is None:
+                done.add(code)
+                continue
+            if self.auction_done(code, today):
+                done.add(code)
+                continue
+            source, _ = bindings.active(self.conn(), market_of(code), kind_of(code), FetchItem.PREOPEN_REF)
+            _, gen = bindings.active(self.conn(), market_of(code), kind_of(code), FetchItem.MINUTE_LIVE)
+            try:
+                row = self._call(code, source, lambda p: p.opening_auction(code, today, fact),
+                                 capability="opening_auction", minute=True)
+            except (_Skipped, _BudgetExhausted, ProviderError):
+                continue
+            if row is None:
+                continue
+            with self.writer() as conn:
+                try:
+                    self._commit_minutes(conn, code, [row], item=FetchItem.MINUTE_LIVE.value, fact=fact,
+                                         source=source, gen=gen, now=now)
+                except (facts.StaleBinding, facts.FactsWriteError):
+                    log.warning("开盘竞价结果未入库 code=%s", code, exc_info=True)
+                    continue
+            if self.auction_done(code, today):
+                done.add(code)
+        return done
+
+    def _auction_due(self, state, codes, now) -> list:
+        """未落竞价结果、且距上次尝试满 _AUCTION_RETRY_S 秒的 A 股标的（每代码节流）。"""
+        today = now.date().isoformat()
+        tried = state.setdefault("auction_tried", {})
+        return [c for c in codes if self._has_preopen_binding(c) and not self.auction_done(c, today)
+                and (c not in tried or (now - tried[c]).total_seconds() >= _AUCTION_RETRY_S)]
+
+    def _auction_round(self, state, codes, now, active=None) -> list:
+        due = self._auction_due(state, codes, now)
+        for code in due:
+            state["auction_tried"][code] = now
+        self.auction(due, now, active=active)
+        return due
+
     @staticmethod
     def _intraday_codes(state, codes, now) -> list:
         """本轮盘中增量取哪些代码：个股每轮都取；指数距上次选中满 INTRADAY_INDEX_INTERVAL_S 才取（额度接近上限时
@@ -3065,6 +3128,11 @@ class Collector:
                         self._preopen_round(state, codes, now, active=self._still_active)
                         state["last_preopen"] = now
                         state["preopen_done"] = all(self.preopen_confirmed(c, today) for c in codes
+                                                    if self._has_preopen_binding(c))
+                    elif mode == "AUCTION":
+                        self._auction_round(state, codes, now, active=self._still_active)
+                        state["last_auction"] = now
+                        state["auction_done"] = all(self.auction_done(c, today) for c in codes
                                                     if self._has_preopen_binding(c))
                     elif mode == "INTRADAY":
                         self.intraday_tick(self._intraday_codes(state, codes, now), now, active=self._still_active)

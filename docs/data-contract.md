@@ -14,7 +14,7 @@
 | `get_bars_bundle(code, freqs, *, adjust="qfq", primary=None, quote_codes=()) -> {freq: dict 或 None}` | 多周期在同一次读事务里读取（图表、共振与 AI 共用）。标的没有任何事实时该周期为 `None`。`quote_codes` 非空时另含 `"quotes"` 键 `{code: quote 报价或 None}`，与各周期同一次读事务，`/api/chart` 用它 |
 | `get_bars_history(code, freq, before, limit=520, *, adjust="qfq", token=None) -> dict 或 None` | 历史分页，取 `before` 之前（不含）至多 `limit` 根。先比令牌，不符或缺失抛 `TokenMismatch`（其 `.token` 为当前令牌）；令牌相符的空页表示历史到头 |
 | `refetch_window(code, freq="day") -> dict` | 手动重拉，返回 `{"status": ...}`：`ok`、`partial`、`failed`、`busy`、`disabled`（demo 或采集器关闭） |
-| `quote(code) -> dict 或 None` | 报价 `{price, price_time, price_label, pc, pct, limit_up, trade_date, stale}`。当日首根分钟出现前 `price_label` 为 `昨收`、涨跌为空：A 股个股当日参考前收已确认时价格即参考前收（除权日为除权参考价），否则为最近收盘 |
+| `quote(code) -> dict 或 None` | 报价 `{price, price_time, price_label, pc, pct, limit_up, trade_date, stale}`。当日首根分钟出现前 `price_label` 为 `昨收`、涨跌为空：A 股个股当日参考前收已确认时价格即参考前收（除权日为除权参考价），否则为最近收盘；A 股 09:25–09:30 采集到开盘集合竞价后 `price_label` 为 `竞价` 并计算涨跌幅，09:30 起转为 `最新` |
 | `quotes(codes) -> {code: dict 或 None}` | 多个代码的 `quote` 报价，同一次读事务（`/api/quotes` 用它） |
 | `quotes_with_qfq_closes(codes, days_by_code) -> (quotes, closes)` | `quotes(codes)` 加 `days_by_code` 里各代码指定日子的当前前复权日收盘 `{code: {day: close 或 None}}`，同一次读事务（`/api/alert-lines` 用它） |
 | `status(codes) -> dict` | 运行状态，同 `/api/status` |
@@ -344,7 +344,7 @@ CHANAPP_INSTANCE_CONFIG=.cache/csv/instance.json .venv/bin/python -m chanapp.eng
 
 adapter 只负责取数、结构检查、单位与标签归一，输出上文同样的原始行；调度、额度、退避、缺口、定稿和写库都由采集器负责。adapter 不复权，也不跨来源回落。
 
-已有适配可以直接作参考：`chanapp/engine/kline/providers/` 下的 `mairui.py`、`longbridge.py`、`baostock_raw.py`、`pytdx_raw.py`、`yahoo_raw.py`，它们各自声明的能力见 `catalog.py`；对应的单测是 `chanapp/tests/test_kline_provider_*.py`，录制数据在 `chanapp/tests/fixtures/kline_raw/<来源名>/`。
+已有适配可以直接作参考：`chanapp/engine/kline/providers/` 下的 `mairui.py`、`longbridge.py`、`baostock_raw.py`、`eastmoney_raw.py`、`pytdx_raw.py`、`yahoo_raw.py`，它们各自声明的能力见 `catalog.py`；对应的单测是 `chanapp/tests/test_kline_provider_*.py`，录制数据在 `chanapp/tests/fixtures/kline_raw/<来源名>/`。
 
 再接入一个来源需要两处改动：
 

@@ -101,7 +101,7 @@ chanapp 是一个缠论分析 Web 应用。本文说明它的 HTTP 接口有哪�
 
 ## 其他读取接口
 
-- `GET /api/quotes`：`?code=` 可选。返回 `{data_version, quotes: {code: {name, price, pct, limit_up, price_time, price_label, stale, price_unavailable}}}`，覆盖自选各项和 `code`。价格为不复权原始价。`price_label` 为 `最新`、`昨收` 或 `历史`（demo）；`pct` 为涨跌幅百分数，`price_label` 为 `昨收` 时为 null；`limit_up` 为是否涨停，港股和指数恒为 false；没有数据时 `price_unavailable` 为真。
+- `GET /api/quotes`：`?code=` 可选。返回 `{data_version, quotes: {code: {name, price, pct, limit_up, price_time, price_label, stale, price_unavailable}}}`，覆盖自选各项和 `code`。价格为不复权原始价。`price_label` 为 `最新`、`竞价`（A 股 09:25–09:30 开盘集合竞价）、`昨收` 或 `历史`（demo）；`pct` 为涨跌幅百分数，`price_label` 为 `昨收` 时为 null；`limit_up` 为是否涨停，港股和指数恒为 false；没有数据时 `price_unavailable` 为真。
 - `GET /api/quote`：`?code=`，单个代码 `{code, quote, degraded}`，`quote` 为同结构报价行（保留兼容）。
 - `GET /api/session`：`{checked_at, markets: {cn: {open}, hk: {open}}}`（demo 另有 `mode: "demo"`，两个市场恒为 false），`open` 为此刻是否在交易时段（含交易日历）。
 - `GET /api/status`：采集状态 `{mode, enabled, checked_at, datasets, probes, budget, upstream, calendar_export}`。`datasets` 逐项给出新鲜度、缺口与待核验数；`upstream` 列出因凭据或额度错误而停发请求的来源。用来判断数据源是否异常。

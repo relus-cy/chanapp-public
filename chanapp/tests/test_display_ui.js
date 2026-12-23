@@ -117,6 +117,9 @@ const { appContext } = require('./support/app.js');
   h = header({ price: 20.0, pct: 0.5, price_label: '昨收', price_time: null });
   assert.deepEqual([h.px, h.chg], ['20.00', '昨收'], '盘前显示昨收，涨跌为空');
   assert.ok(!/(^| )(up|down)( |$)/.test(nodes.f10Px.className), '昨收不着涨跌色');
+  h = header({ price: 34.88, pct: -1.27, price_label: '竞价', price_time: '2026-12-23 09:45' });
+  assert.deepEqual([h.px, h.chg], ['34.88', '竞价 · -1.27%'], '09:25 竞价显示竞价与涨跌');
+  assert.match(nodes.f10Px.className, /(^| )down( |$)/, '竞价按涨跌着色');
   h = header({ price: 17.0, pct: 1.37, price_label: '最新', price_time: '2026-09-28 10:05', stale: true });
   assert.deepEqual([h.px, h.chg], ['17.00', '+1.37%'], '过期行情照常显示数值');
   assert.match(h.title, /延迟/, '过期行情在价格提示里标延迟');
@@ -130,12 +133,14 @@ const { appContext } = require('./support/app.js');
   context.document.getElementById = id => nodes[id] || (nodes[id] = mkEl());
   runSlices(context, ['watchlistUi']);
   context.state.watchlist = [{ code: 'sh600926', name: 'A' }, { code: 'sz000001', name: 'B' },
-    { code: 'sh600000', name: 'C' }, { code: 'sh600001', name: 'D' }, { code: 'sh600002', name: 'E' }];
+    { code: 'sh600000', name: 'C' }, { code: 'sh600001', name: 'D' }, { code: 'sh600002', name: 'E' },
+    { code: 'sh688432', name: 'F' }];
   context.state.quotes = {
     sh600926: { price: 17.0, pct: 1.37, price_label: '最新', limit_up: true },
     sz000001: { price: null, pct: null, limit_up: false, price_label: null, price_unavailable: true },
     sh600000: { price: 20.0, pct: 0.5, price_label: '昨收' },
     sh600001: { price: 9.0, pct: 1.0, price_label: '最新', stale: true },
+    sh688432: { price: 34.88, pct: -1.27, price_label: '竞价', price_time: '2026-12-23 09:45' },
   };
   context.renderWatchlist();
   const html = nodes.wlItems.children.map(c => c.innerHTML);
@@ -146,5 +151,7 @@ const { appContext } = require('./support/app.js');
   assert.ok(!/%/.test(html[2]), '昨收时自选行涨跌为空');
   assert.match(html[3], /延迟/, '过期行情的自选行标延迟');
   assert.ok(!/暂无可信价格/.test(html[4]), '行情尚未加载的行不提前标暂无可信价格');
+  assert.match(html[5], /34\.88 竞价/, '竞价自选行标竞价');
+  assert.match(html[5], /-1\.27%/, '竞价自选行显示涨跌');
   console.log('rail header and watchlist quote checks passed');
 }

@@ -10,10 +10,12 @@
 """
 from __future__ import annotations
 
+import math
 import os
 import urllib.parse
 from datetime import date, datetime, timedelta
 
+from chanapp.engine.kline import sessions
 from chanapp.engine.kline.providers.raw import (ProviderAuthError, ProviderConnectionError, ProviderError,
                                                 ProviderRangeError, ProviderServerError)
 from chanapp.engine.kline.rows import CalendarRow, InstrumentRow, RawDayRow, RawMinuteRow, kind_of, new_batch_id
@@ -39,6 +41,16 @@ def _vendor_error(body) -> tuple[str, str] | None:
 
 def _vendor_code(code: str) -> str:
     return f"{code[2:]}.{code[:2].upper()}"
+
+
+def _finite_num(value) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
 
 
 class MairuiProvider:
@@ -141,6 +153,37 @@ class MairuiProvider:
             return None
         return RawDayRow(code, trade_date, None, None, None, None, None, "lot", None, "CNY",
                          body.get("yc"), 0, "preopen", new_batch_id())
+
+    def opening_auction(self, code, trade_date, fact_freq) -> RawMinuteRow | None:
+        """A 股开盘集合竞价结果（09:25:00 起）：复用 real/time 快照写入当日首个分钟槽的 forming bar。
+        指数不走该端点；时间戳未到 09:25:00 或成交价非正（如停牌/未撮合）返回 None 供采集器重试。"""
+        kind = kind_of(code)
+        if kind == "index":
+            return None
+        self._minute_path(fact_freq)
+        group = "fd" if kind == "fund" else "hsstock"
+        body = self._get(f"/{group}/real/time/{code[2:]}/{{L}}", {})
+        if not isinstance(body, dict):
+            return None
+        ts = str(body.get("t") or "")
+        if len(ts) < 19 or ts[:10] != trade_date or ts[11:19] < "09:25:00":
+            return None
+        price = _finite_num(body.get("p"))
+        if price is None or price <= 0:
+            price = _finite_num(body.get("o"))
+        if price is None or price <= 0:
+            return None
+        vol = _finite_num(body.get("v"))
+        if vol is None or vol < 0:
+            vol = 0.0
+        amt = _finite_num(body.get("cje"))
+        if amt is not None and amt < 0:
+            amt = None
+        first_slot = sessions.slots("CN", fact_freq)[0]
+        trade_state = "traded" if vol > 0 else "no_trade"
+        return RawMinuteRow(code, trade_date, f"{trade_date} {first_slot}",
+                            price, price, price, price, vol, "lot", amt,
+                            "forming", trade_state, new_batch_id())
 
     def calendar(self, year) -> list:
         """年表只列开市日。年表完整（覆盖年初到年末、开市日数合理）时缺席工作日记为休市；

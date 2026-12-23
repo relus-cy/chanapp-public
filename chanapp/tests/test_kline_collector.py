@@ -1065,6 +1065,45 @@ class CollectorTests(unittest.TestCase):
         fresh.tick(datetime(2026, 9, 28, 9, 18, 5))
         self.assertEqual([k for k, *_ in fresh.providers["mairui"].calls if k == "pre"], [])
 
+    def test_auction_commits_forming_bar_retries_until_ready_and_intraday_overwrites(self):
+        # 09:25:10 尚未落数返回 None → 30 秒后重试写入首槽 forming bar → 不再重复请求 → 09:30 盘中增量同槽覆盖
+        class Auc(FakeProvider):
+            ready = False
+
+            def preopen_ref(self, code, trade_date):
+                return RawDayRow(code, trade_date, None, None, None, None, None, "lot", None, "CNY",
+                                 35.33, 0, "preopen", new_batch_id())
+
+            def opening_auction(self, code, trade_date, fact_freq):
+                self.calls.append(("auc", code, fact_freq))
+                if not self.ready:
+                    return None
+                return RawMinuteRow(code, trade_date, f"{trade_date} 09:45", 34.88, 34.88, 34.88, 34.88,
+                                    1404.0, "lot", 4897500.0, "forming", "traded", new_batch_id())
+
+            def minute_live(self, code, fact_freq, *, now):
+                self.calls.append(("live", code, fact_freq))
+                return [RawMinuteRow(code, "2026-09-28", "2026-09-28 09:45", 34.88, 35.20, 34.80, 35.10,
+                                     5000.0, "lot", 17500000.0, "forming", "traded", new_batch_id())]
+
+        p = Auc()
+        c = self.make(p)
+        c.tick(datetime(2026, 9, 28, 9, 25, 10))
+        conn = facts.open_facts(self.dir / facts.DB_NAME)
+        self.addCleanup(conn.close)
+        self.assertEqual(facts.read_minute_rows(conn, "sh600036", "m15", "2026-09-28 00:00", "2026-09-28 23:59"), [])
+        p.ready = True
+        c.tick(datetime(2026, 9, 28, 9, 25, 45))
+        rows = facts.read_minute_rows(conn, "sh600036", "m15", "2026-09-28 00:00", "2026-09-28 23:59")
+        self.assertEqual([(r["slot_end"], r["close"], r["state"]) for r in rows],
+                         [("2026-09-28 09:45", 34.88, "forming")])
+        c.tick(datetime(2026, 9, 28, 9, 26, 30))
+        self.assertEqual([k for k, *_ in p.calls if k == "auc"], ["auc", "auc"])
+        c.tick(datetime(2026, 9, 28, 9, 30, 5))
+        rows = facts.read_minute_rows(conn, "sh600036", "m15", "2026-09-28 00:00", "2026-09-28 23:59")
+        self.assertEqual([(r["slot_end"], r["close"], r["state"]) for r in rows],
+                         [("2026-09-28 09:45", 35.10, "forming")])
+
     def test_intraday_fetches_preopen_for_unconfirmed_codes_with_throttle(self):
         # 服务盘中启动、盘前失败或盘中新加入：INTRADAY 为未确认的标的补取 F4，每代码 60 秒一次
         class Late(FakeProvider):
@@ -2199,6 +2238,17 @@ class ScheduleTests(unittest.TestCase):
         last = datetime(2026, 9, 28, 9, 19, 30)
         self.assertNotIn("PREOPEN", self.modes("09:20", last_preopen=last))      # 每分钟至多一轮
         self.assertIn("PREOPEN", self.modes("09:20:30", last_preopen=last))
+
+    def test_auction_window_and_retry(self):
+        self.assertNotIn("AUCTION", self.modes("09:25:09"))
+        self.assertIn("AUCTION", self.modes("09:25:10"))
+        self.assertIn("AUCTION", self.modes("09:29:59"))
+        self.assertNotIn("AUCTION", self.modes("09:30:00"))
+        self.assertNotIn("AUCTION", self.modes("09:26:00", auction_done=True))
+        self.assertNotIn("AUCTION", self.modes("09:26:00", market="HK"))
+        last = datetime(2026, 9, 28, 9, 25, 10)
+        self.assertNotIn("AUCTION", self.modes("09:25:39", last_auction=last))
+        self.assertIn("AUCTION", self.modes("09:25:40", last_auction=last))
 
     def test_intraday_windows_and_interval(self):
         self.assertNotIn("INTRADAY", self.modes("11:31:30"))

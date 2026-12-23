@@ -135,7 +135,7 @@ demo 不调用在线来源，分钟粒度只按导入可用的粒度校验，不
 | --- | --- |
 | `mairui` | `MAIRUI_LICENCE` |
 | `longbridge` | `LONGBRIDGE_APP_KEY`、`LONGBRIDGE_APP_SECRET`、`LONGBRIDGE_ACCESS_TOKEN` |
-| `baostock`、`pytdx`、`yahoo` | 无 |
+| `baostock`、`eastmoney`、`pytdx`、`yahoo` | 无 |
 
 真实模式启动时只检查两个市场所选来源（`markets.<市场>.source`）的凭据，缺失或为空时只报变量名并拒绝启动，`COLLECTOR_ENABLED=0` 时也检查。F10 与远程搜索所用的显示层接口不需要凭据。AI 分析的 key 是上表之外的 `LLM_API_KEY`。
 

@@ -69,6 +69,13 @@ class BaostockRawTests(unittest.TestCase):
             baostock_raw.BaostockRawProvider(query=q).day_history("sh000001", "2024-09-01", "2024-09-30")
         self.assertEqual(q.calls, [])
 
+    def test_fund_is_in_baostock_scope(self):
+        q = FakeBaostock(day=_load("baostock", "day-600036-202409.json"))
+        rows = baostock_raw.BaostockRawProvider(query=q).day_history("sh588710", "2024-09-01", "2024-09-30")
+        self.assertEqual(q.calls[0][1]["code"], "sh.588710")
+        self.assertTrue(rows)
+        self.assertEqual({r.code for r in rows}, {"sh588710"})
+
     def test_calendar_from_trade_dates(self):
         q = FakeBaostock(dates=_load("baostock", "tradedates-2024.json"))
         rows = baostock_raw.BaostockRawProvider(query=q).calendar(2024)

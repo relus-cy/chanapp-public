@@ -54,7 +54,7 @@ def binding(market: str, kind: str, item) -> SourceBinding:
 
 
 def _instance_sources(b: SourceBinding, source: str) -> dict:
-    """实例的市场来源接管它的日线品种、全市场取数项与盘前参考前收；其余品种（如 A 股场内基金走 pytdx）保持产品默认。"""
+    """实例的市场来源接管它的日线品种、全市场取数项与盘前参考前收；其余品种（如 A 股场内基金）保持产品默认。"""
     if b.kind != "any" and b.item != F.PREOPEN_REF and b.kind not in REGISTRY[source].day_kinds:
         return {}
     return {"primary": source, "cold": b.cold if b.cold != source else None}

@@ -1,4 +1,4 @@
-"""BaoStock raw 冷备：A 股个股日线（不复权，含 preclose 与停牌状态）与交易日历。spec §5.1 F1/F5、§8。
+"""BaoStock raw provider：A 股个股日线冷备、场内基金日线主源（不复权，含 preclose 与停牌状态）与交易日历。spec §5.1 F1/F5、§8。
 
 - 只请求 adjustflag="3"（不复权）；preclose 是交易所参考前收，tradestatus "1" 为交易、其余为停牌（sf=1）。
 - volume 为股（volume_unit="share"），provider 不换算；空串（停牌日的量额）转 None。
@@ -30,7 +30,7 @@ from chanapp.engine.kline.rows import CalendarRow, RawDayRow, kind_of, new_batch
 
 log = logging.getLogger(__name__)
 
-CONTRACT_VERSION = "baostock-raw-1"
+CONTRACT_VERSION = "baostock-raw-2"
 DAY_FIELDS = "date,open,high,low,close,preclose,volume,amount,tradestatus"
 QUERY_TIMEOUT = 120  # 看门狗：单查询超时（全深度 30m 实测 max ~62s）
 MAX_STUCK_WORKERS = 2  # 超时后仍未退出的查询线程上限，达到即快速失败
@@ -146,8 +146,8 @@ class BaostockRawProvider:
         return [dict(zip(fields, r)) for r in rows]
 
     def day_history(self, code, start, end) -> list:
-        if kind_of(code) != "stock":
-            raise ProviderUnsupported(f"baostock 冷备只服务 A 股个股日线：{code}")
+        if kind_of(code) not in ("stock", "fund"):
+            raise ProviderUnsupported(f"baostock 只服务 A 股个股与场内基金日线：{code}")
         records = self._call("query_history_k_data_plus", code=_bs_code(code), fields=DAY_FIELDS,
                              start_date=start, end_date=end, frequency="d", adjustflag="3")
         batch = new_batch_id()

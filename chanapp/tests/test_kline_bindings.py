@@ -24,11 +24,13 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(bindings.binding("CN", "stock", FetchItem.MINUTE_HISTORY).minute_fact_freq, "m15")   # 2026-09-30 起原生 m15
         self.assertIsNone(bindings.binding("CN", "stock", FetchItem.PREOPEN_REF).cold)
 
-    def test_fund_bars_from_pytdx_reference_close_from_mairui(self):
-        # 场内基金：麦蕊个股端点不认、基金端点无分钟与参考前收，K 线由 pytdx 主供、无冷备；盘前参考前收仍走麦蕊
-        for item in (FetchItem.DAY_HISTORY, FetchItem.MINUTE_HISTORY, FetchItem.MINUTE_LIVE):
+    def test_fund_bars_from_baostock_and_eastmoney_reference_close_from_mairui(self):
+        # 场内基金：日线由 baostock 主供（含除权/拆分 preclose），分钟由 eastmoney push2his 主供；盘前参考前收仍走麦蕊
+        b_day = bindings.binding("CN", "fund", FetchItem.DAY_HISTORY)
+        self.assertEqual((b_day.primary, b_day.cold), ("baostock", None))
+        for item in (FetchItem.MINUTE_HISTORY, FetchItem.MINUTE_LIVE):
             b = bindings.binding("CN", "fund", item)
-            self.assertEqual((b.primary, b.cold), ("pytdx", None), item)
+            self.assertEqual((b.primary, b.cold), ("eastmoney", None), item)
         self.assertEqual(bindings.binding("CN", "fund", FetchItem.MINUTE_HISTORY).minute_fact_freq, "m15")
         self.assertEqual(bindings.binding("CN", "fund", FetchItem.PREOPEN_REF).primary, "mairui")
 
@@ -37,7 +39,9 @@ class BindingTests(unittest.TestCase):
         saved = (bindings.BINDINGS, bindings._INDEX)
         self.addCleanup(lambda: setattr(bindings, "BINDINGS", saved[0]) or setattr(bindings, "_INDEX", saved[1]))
         bindings.configure({"CN": MarketConfig("mairui", "m15"), "HK": MarketConfig("longbridge", "m30")})
-        self.assertEqual(bindings.binding("CN", "fund", FetchItem.DAY_HISTORY).primary, "pytdx")
+        self.assertEqual(bindings.binding("CN", "fund", FetchItem.DAY_HISTORY).primary, "baostock")
+        self.assertEqual(bindings.binding("CN", "fund", FetchItem.MINUTE_HISTORY).primary, "eastmoney")
+        self.assertEqual(bindings.binding("CN", "fund", FetchItem.MINUTE_LIVE).primary, "eastmoney")
         self.assertEqual(bindings.binding("CN", "fund", FetchItem.MINUTE_LIVE).minute_fact_freq, "m15")
         self.assertEqual(bindings.binding("CN", "fund", FetchItem.PREOPEN_REF).primary, "mairui")
         self.assertEqual(bindings.binding("CN", "stock", FetchItem.DAY_HISTORY).primary, "mairui")

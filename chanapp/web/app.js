@@ -110,13 +110,14 @@
 
   function el(id) { return document.getElementById(id); }
 
-  // 行情行的展示口径（自选行与右栏卡头共用，保证两处一致）：两个市场都取自 K 线事实（price_label 最新/昨收；
+  // 行情行的展示口径（自选行与右栏卡头共用，保证两处一致）：两个市场都取自 K 线事实（price_label 最新/竞价/昨收；
   // 事实缺失 price_unavailable），整表来自同一次服务端读取（见 applyQuotes）。昨收时涨跌为空；不回退 F10 价格。
   function quoteView(q) {
     q = q || {};
     var price = q.price == null ? null : q.price;
     var pct = price == null || q.price_label === '昨收' ? null : (q.pct == null ? null : q.pct);
     return { price: price, pct: pct, prevClose: price != null && q.price_label === '昨收',
+             auction: price != null && q.price_label === '竞价',
              historical: price != null && q.price_label === '历史',
              unavailable: q.price_unavailable === true, time: q.price_time || '',
              stale: price != null && q.stale === true };
@@ -195,7 +196,7 @@
           '<button class="del" title="移出自选" aria-label="移出自选">' + SVG_X + '</button></span></div>' +
           '<div class="row2"><span class="code">' + esc(w.code) + '</span>' +
           '<span class="px ' + pctCls + '"' + (v.time ? ' title="价格时刻 ' + esc(v.time) + '"' : '') + '>' +
-          (v.unavailable ? '暂无可信价格' : v.price == null ? '' : v.price.toFixed(2) + (v.historical ? ' 历史' : v.prevClose ? ' 昨收' : '') + (v.stale ? ' 延迟' : '')) +
+          (v.unavailable ? '暂无可信价格' : v.price == null ? '' : v.price.toFixed(2) + (v.historical ? ' 历史' : v.auction ? ' 竞价' : v.prevClose ? ' 昨收' : '') + (v.stale ? ' 延迟' : '')) +
           '</span></div>';
         div.querySelector('.star').onclick = function (ev) {
           ev.stopPropagation();
@@ -2636,6 +2637,7 @@
     chg.textContent = v.unavailable ? '暂无可信价格' : v.prevClose ? '昨收'
       : v.pct == null ? '' : (v.pct > 0 ? '+' : '') + v.pct.toFixed(2) + '%';
     if (v.historical) chg.textContent = '历史' + (chg.textContent ? ' · ' + chg.textContent : '');
+    else if (v.auction) chg.textContent = '竞价' + (chg.textContent ? ' · ' + chg.textContent : '');
     chg.className = 'chg' + (v.pct == null ? ' flat' : ' ' + signCls(v.pct));
   }
 
