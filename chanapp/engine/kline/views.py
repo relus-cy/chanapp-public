@@ -611,8 +611,11 @@ def quote(conn, code, *, now=None) -> dict | None:
     pct = round((latest["close"] / pc - 1) * 100, 2) if pc else None
     ratio = limit_ratio(code)
     limit_up = bool(pc and ratio and latest["close"] >= limit_up_price(pc, ratio) - 1e-9)
-    label = ("竞价" if market == "CN" and now.strftime("%H:%M") < "09:30" and latest["state"] == "forming"
-             else "最新")
+    first_slot = sessions.slots("CN", fact)[0] if market == "CN" and fact else None
+    is_auction = (market == "CN" and "09:25" <= now.strftime("%H:%M") < "09:30"
+                  and latest["state"] == "forming" and len(minutes) == 1
+                  and latest["slot_end"][11:] == first_slot)
+    label = "竞价" if is_auction else "最新"
     return {"price": latest["close"], "price_time": latest["slot_end"], "price_label": label,
             "pc": pc, "pct": pct, "limit_up": limit_up, "trade_date": today, "stale": stale}
 

@@ -320,9 +320,14 @@ class ViewContractTests(ViewTests):
         q_auc = views.quote(self.conn, "sh600926", now=datetime(2026, 9, 28, 9, 26))
         self.assertEqual((q_auc["price"], q_auc["price_label"], q_auc["pct"], q_auc["stale"]),
                          (34.88, "竞价", -1.27, False))
+        q_early = views.quote(self.conn, "sh600926", now=datetime(2026, 9, 28, 6, 30))
+        self.assertEqual(q_early["price_label"], "最新")
         q_live = views.quote(self.conn, "sh600926", now=datetime(2026, 9, 28, 9, 30))
         self.assertEqual((q_live["price"], q_live["price_label"], q_live["pct"]),
                          (34.88, "最新", -1.27))
+        facts.commit_minute_rows(self.conn, [minute("2026-09-28 10:00", 35.0, state="forming")],
+                                 item="minute_live", fact_freq=FACT, source="mairui", today="2026-09-28", **KW)
+        self.assertEqual(views.quote(self.conn, "sh600926", now=datetime(2026, 9, 28, 9, 26))["price_label"], "最新")
 
     def test_quote_needs_same_day_pc(self):
         self.add_today_minutes()
