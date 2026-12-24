@@ -136,4 +136,19 @@ const labels = list => list.map(b => b.time);
   assert.strictEqual(d.readBody(bad).text, undefined);
 }
 
+// 10. 斐波那契 7 档默认与空闲降透明规则：仅斐波那契在未悬停且未选中时降透明，其余画线不变
+{
+  assert.deepStrictEqual(d.FIB_LEVELS, [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]);
+  assert.ok(d.FIB_IDLE_ALPHA > 0 && d.FIB_IDLE_ALPHA < 0.5);
+  const fib = { id: 'f1', kind: 'fib-retracement' };
+  const ext = { id: 'f2', kind: 'trend-based-fib-extension' };
+  const line = { id: 't1', kind: 'trend-line' };
+  assert.strictEqual(d.isDimmedFib(fib, [], null), true);
+  assert.strictEqual(d.isDimmedFib(ext, [], null), true);
+  assert.strictEqual(d.isDimmedFib(fib, ['f1'], null), false);
+  assert.strictEqual(d.isDimmedFib(fib, [], 'f1'), false);
+  assert.strictEqual(d.isDimmedFib(fib, ['other'], 'other'), true);
+  assert.strictEqual(d.isDimmedFib(line, [], null), false);
+}
+
 console.log('drawings mapping checks passed');

@@ -249,7 +249,10 @@
   var SOLO_SHAPES = { 'rectangle': 1, 'triangle': 1, 'rotated-rectangle': 1, 'circle': 1, 'ellipse': 1,
     'disjoint-channel': 1, 'flat-top-bottom': 1, 'abcd-pattern': 1, 'xabcd-pattern': 1, 'head-and-shoulders': 1,
     'triangle-pattern': 1, 'cyclic-lines': 1 };
-  var FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 1];
+  var FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+  var DIM_FIB_KINDS = { 'fib-retracement': 1, 'trend-based-fib-extension': 1 };
+  var FIB_IDLE_ALPHA = 0.28;
+  var DRAWING_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", Arial, sans-serif';
   function defaultsFor(Lib, kind) {
     var base = Lib.factoryStyleFor(kind), o = { width: 1 };
     ['color', 'textColor', 'backgroundColor', 'customTextColor'].forEach(function (k) {
@@ -264,6 +267,10 @@
       });
       o.fillBackground = false;
       o.fibLevelsAsPercents = true;
+      o.showPrices = true;
+      o.horzLabelsAlign = 'left';
+      o.extendRight = true;
+      o.labelFontSize = 10;
     }
     if (kind === 'parallel-channel') {
       o.levels = base.levels.map(function (l) { return Object.assign({}, l, { color: DEFAULT_COLOR, width: 1 }); });
@@ -309,6 +316,71 @@
     return out;
   }
 
+  // 斐波那契 7 条通栏线在未悬停、未选中时降透明弱化，悬停或选中时恢复完整显色，不改 vendor 库
+  function isDimmedFib(drawing, selectedIds, hoveredId) {
+    if (!drawing || !DIM_FIB_KINDS[drawing.kind]) return false;
+    if (hoveredId && hoveredId === drawing.id) return false;
+    if (Array.isArray(selectedIds) && selectedIds.indexOf(drawing.id) >= 0) return false;
+    return true;
+  }
+  function installFibDimming(Lib, dm) {
+    if (!dm || !dm.primitive || typeof dm.scenes !== 'function' || typeof Lib.drawScene !== 'function') return;
+    var origScenes = dm.scenes.bind(dm);
+    dm.scenes = function (w, h) {
+      var list = dm.list || [];
+      var hoveredId = typeof dm.hoveredId === 'function' ? dm.hoveredId() : null;
+      var selectedIds = Array.isArray(dm.selected) ? dm.selected : [];
+      var hasDim = list.some(function (c) { return isDimmedFib(c, selectedIds, hoveredId); });
+      if (!hasDim) return origScenes(w, h);
+      var out = [], origList = dm.list, origSpec = dm.spec;
+      try {
+        dm.spec = null;
+        for (var i = 0; i < list.length; i++) {
+          var item = list[i];
+          dm.list = [item];
+          var alpha = isDimmedFib(item, selectedIds, hoveredId) ? FIB_IDLE_ALPHA : 1;
+          var parts = origScenes(w, h);
+          for (var j = 0; j < parts.length; j++) {
+            out.push(alpha < 1 ? Object.assign({}, parts[j], { alpha: alpha }) : parts[j]);
+          }
+        }
+      } finally {
+        dm.list = origList;
+        dm.spec = origSpec;
+      }
+      if (typeof dm.previewScene === 'function') {
+        var preview = dm.previewScene(w, h);
+        if (preview) out.push({ scene: preview, selected: false, hoveredAnchor: -1 });
+      }
+      return out;
+    };
+    dm.primitive.draw = function (target) {
+      target.useMediaCoordinateSpace(function (scope) {
+        var ctx = scope.context, w = scope.mediaSize.width, h = scope.mediaSize.height;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, w, h);
+        ctx.clip();
+        var fontFamily = dm.fontFamily();
+        var fillAt = function (y) { return dm.backgroundAt(y, h); };
+        var onAsyncLoad = function () { dm.primitive.requestUpdate(); };
+        var scenes = dm.scenes(w, h);
+        for (var i = 0; i < scenes.length; i++) {
+          var s = scenes[i];
+          ctx.save();
+          if (s.alpha != null && s.alpha < 1) ctx.globalAlpha = s.alpha;
+          Lib.drawScene(ctx, s.scene, {
+            fontFamily: fontFamily,
+            anchors: { fillAt: fillAt, selected: s.selected, hovered: s.hoveredAnchor },
+            onAsyncLoad: onAsyncLoad,
+          });
+          ctx.restore();
+        }
+        ctx.restore();
+      });
+    };
+  }
+
   // ---------- 同步控制器（画线库实例 + 服务端存储） ----------
   // o: {Lib, chart, series, fetch, view() → {code, freq, market, adjust, bars, toTime}|null, magnet,
   //     styleFor(kind) → 用户样式键, onChange(state), notify(msg)}
@@ -319,8 +391,10 @@
     var dm = new Lib.DrawingManager(o.chart, o.series, {
       magnet: o.magnet || 'weak',
       stayInDrawingMode: !!o.stayInDrawingMode,
+      fontFamily: DRAWING_FONT_FAMILY,
       timeInfo: function () { return { timeZone: 'UTC', intraday: !!(view && isMinute(view.freq)) }; },
     });
+    installFibDimming(Lib, dm);
     var code = null, records = {}, order = [], loadSeq = 0, suppress = 0, hidden = 0, skipped = 0, lockAll = !!o.lockAll;
     var stayInDrawingMode = !!o.stayInDrawingMode;
     var gesture = false, renderPending = false;
@@ -812,7 +886,8 @@
 
   var api = { locate: locate, futureLabel: futureLabel, buildView: buildView, chartTime: chartTime, anchorDt: anchorDt,
     dayClose: dayClose, refFor: refFor, rescale: rescale, readBody: readBody, createController: createController,
-    DEFAULT_COLOR: DEFAULT_COLOR, recolorPatch: recolorPatch };
+    DEFAULT_COLOR: DEFAULT_COLOR, FIB_LEVELS: FIB_LEVELS, FIB_IDLE_ALPHA: FIB_IDLE_ALPHA,
+    isDimmedFib: isDimmedFib, recolorPatch: recolorPatch };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.chanDrawings = api;
 })(this);

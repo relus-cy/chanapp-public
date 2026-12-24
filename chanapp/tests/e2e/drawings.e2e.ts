@@ -605,8 +605,8 @@ test('every tool in every toolbar group places a drawing that is saved with defa
   const shown = async (kind: string) => browser.evaluate(id => window.__draw.shown(id).style, saved.find(d => d.body.kind === kind).id);
   expect(await shown('trend-line')).toMatchObject({ color: '#2a98fe', width: 1 });
   const fib = await shown('fib-retracement');
-  expect(fib).toMatchObject({ color: '#2a98fe', width: 1, fillBackground: false });
-  expect(fib.levels.filter(l => l.visible).map(l => [l.coeff, l.color])).toEqual([0, 0.236, 0.382, 0.5, 0.618, 1].map(v => [v, '#2a98fe']));
+  expect(fib).toMatchObject({ color: '#2a98fe', width: 1, fillBackground: false, extendRight: true, showPrices: true, horzLabelsAlign: 'left', labelFontSize: 10 });
+  expect(fib.levels.filter(l => l.visible).map(l => [l.coeff, l.color])).toEqual([0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map(v => [v, '#2a98fe']));
   expect((await shown('arrow-mark-up')).color).toBe('#f23645');
   expect((await shown('arrow-mark-down')).color).toBe('#089981');
   // The group buttons remember the last tool of each group.
@@ -831,4 +831,45 @@ test('continuous drawing, undo/redo, cursor button, and text annotation persist 
   await expect.poll(() => browser.evaluate(() => window.__draw.count())).toBe(3);
   const saved = await drawings(app);
   expect(saved.find(d => d.body.kind === 'text')?.body.text).toBe('压力位观察');
+});
+
+test('fib-retracement extends right, dims when idle, and reveals full colour on hover or selection', async ({ app, browser, screen }) => {
+  await openWide({ app, browser });
+  // Turn magnet off so the top horizontal level sits at an exact probe y-coordinate.
+  await browser.locator('#drawMagnet').tap();
+  await expect(browser.locator('#drawMagnet')).toHaveAttribute('aria-pressed', 'false');
+  await screen.getByRole('button', '斐波那契回撤').tap();
+  const a = await chartPoint(browser, 0.28, 0.22);
+  const b = await chartPoint(browser, 0.45, 0.68);
+  await clickAt(browser, a);
+  await clickAt(browser, b);
+  await expect.poll(async () => (await drawings(app)).length).toBe(1);
+
+  // Sample the extended horizontal line far to the right of anchor b (inside right margin).
+  const probe = await chartPoint(browser, 0.80, 0.22);
+  const peakBlueDelta = async () => {
+    let best = 0;
+    for (const dy of [-2, -1, 0, 1, 2]) {
+      const rgb = await shownColor(browser, { x: probe.x, y: a.y + dy });
+      best = Math.max(best, rgb[2] - rgb[0]);
+    }
+    return best;
+  };
+
+  // Selected right after placement: full vivid #2a98fe blue extends all the way to x=0.80.
+  const selectedDelta = await peakBlueDelta();
+  expect(selectedDelta).toBeGreaterThan(120);
+
+  // Deselect and move cursor outside the fib bounding box: line dims noticeably while staying visible.
+  await browser.keyboard.press('Escape');
+  const away = await chartPoint(browser, 0.08, 0.10);
+  await browser.mouse.move(away.x, away.y);
+  await expect.poll(peakBlueDelta).toBeLessThan(95);
+  const idleDelta = await peakBlueDelta();
+  expect(idleDelta).toBeGreaterThan(25);
+
+  // Hover onto the extended fib line: restores full vivid colour without clicking.
+  const hoverPt = await chartPoint(browser, 0.65, 0.22);
+  await browser.mouse.move(hoverPt.x, a.y);
+  await expect.poll(peakBlueDelta).toBeGreaterThan(120);
 });
