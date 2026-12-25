@@ -108,6 +108,24 @@ assert.ok(lgWithFlow.some(x => x.label === '主力净流入'), '开启资金叠�
 assert.equal(mv.baseDisplayName('yday'), '昨日成交对标');
 assert.equal(mv.baseDisplayName('med4'), '5日成交对比');
 
+// 首卡 KPI（写法 A）：主推同期放缩量差额与百分比，副行并列两市与昨同刻/5日同刻绝对额
+const kpiYday = mv.formatKpiBaseCompare({ available: true, cur: 1134.2, baseSame: 1064.1, deltaAmt: 70.1, deltaPct: 6.584 }, 'yday');
+assert.deepEqual(kpiYday, {
+  title: '昨日成交对标',
+  mainText: '+70',
+  pctText: '+6.58%',
+  pillCls: 'mv-kpi-pill pos',
+  subText: '两市 1,134亿 · 昨同刻 1,064亿',
+});
+const kpiMedNeg = mv.formatKpiBaseCompare({ available: true, cur: 11250.4, baseSame: 12377.2, deltaAmt: -1126.8, deltaPct: -9.104 }, 'med4');
+assert.deepEqual(kpiMedNeg, {
+  title: '5日成交对比',
+  mainText: '−1,127',
+  pctText: '−9.10%',
+  pillCls: 'mv-kpi-pill neg',
+  subText: '两市 11,250亿 · 5日同刻 12,377亿',
+});
+
 // 指数异动与 ETF 护盘脉冲合流排序及筛选
 const mergedEv = mv.mergeSurgeEvents(
   [{ id: '1', kind: 'idx', idx: 20, key: 'sh000688', rvol: 2.1 }],
@@ -166,6 +184,7 @@ assert.deepEqual(mv.normalizeAlertKeys(['two', 'etf']), ['two', 'etf'], '支持�
 // 5. HTML 结构、去重合并、宽屏固定高度内滚与文案洁净度契约
 for (const id of [
   'sbNav', 'navStock', 'navMarket', 'navSurgeCount', 'mvHeader', 'marketView',
+  'mvKpiBaseLabel', 'mvKpiTotal', 'mvKpiDeltaPct', 'mvKpiSplit',
   'mvChartPanel', 'mvOverlayFlowChk', 'mvChartLegend', 'mvResetTwoBtn',
   'mvTablePanel', 'mvResetOrderBtn', 'mvFeedPanel', 'mvAlertTargets', 'mvMarkReadBtn',
   'mvEtfPanel', 'mvEtfPoolSeg', 'mvEtfMetricSeg', 'mvEtfRangeSeg', 'mvEtfCanvas', 'mvEtfGroupTbody',

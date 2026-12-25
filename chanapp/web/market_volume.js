@@ -119,6 +119,32 @@
     return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(dec || 0) + (unit || '');
   }
 
+  function formatKpiBaseCompare(two, base) {
+    var title = baseDisplayName(base);
+    var sameLabel = base === 'med4' ? '5日同刻' : '昨同刻';
+    if (!two || !two.available || two.deltaAmt == null || !isFinite(two.deltaAmt)) {
+      return {
+        title: title,
+        mainText: '--',
+        pctText: '--',
+        pillCls: 'mv-kpi-pill',
+        subText: '两市 -- · ' + sameLabel + ' --',
+      };
+    }
+    var sign = two.deltaAmt >= 0 ? '+' : '−';
+    var mainText = sign + Math.round(Math.abs(two.deltaAmt)).toLocaleString('en-US');
+    var pctText = fmtSign(two.deltaPct, '%', 2);
+    var pillCls = 'mv-kpi-pill ' + (two.deltaPct >= 0 ? 'pos' : 'neg');
+    var subText = '两市 ' + Math.round(two.cur).toLocaleString('en-US') + '亿 · ' + sameLabel + ' ' + Math.round(two.baseSame).toLocaleString('en-US') + '亿';
+    return {
+      title: title,
+      mainText: mainText,
+      pctText: pctText,
+      pillCls: pillCls,
+      subText: subText,
+    };
+  }
+
   function esc(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -449,6 +475,7 @@
     unreadEvents: unreadEvents,
     markEventsRead: markEventsRead,
     chartLegendItems: chartLegendItems,
+    formatKpiBaseCompare: formatKpiBaseCompare,
     fmtYi: fmtYi,
     fmtYi1: fmtYi1,
     fmtSign: fmtSign,
@@ -760,21 +787,20 @@
       srcTag.classList.toggle('on', !!data.degraded);
     }
 
-    // 1) 4 卡去重 KPI 带
+    // 1) 4 卡去重 KPI 带（首卡主推同期放缩量差额，副行并列今日/基准同刻绝对额）
     var sh = data.indices.sh000001;
     var sz = data.indices.sz399001;
-    var mIdx = data.minute_idx || 0;
-    var shCur = sh && sh.available ? sumRange(sh.ta, mIdx) : 0;
-    var szCur = sz && sz.available ? sumRange(sz.ta, mIdx) : 0;
     var histN = (data.hist_days && data.hist_days.length) || 4;
     var baseShort = baseShortName(st.base);
+    var kpi1 = formatKpiBaseCompare(two, st.base);
 
+    el('mvKpiBaseLabel').textContent = kpi1.title;
     el('mvKpiTimeTag').textContent = '截至 ' + slot;
-    el('mvKpiTotal').textContent = Math.round(two.cur).toLocaleString('en-US');
+    el('mvKpiTotal').textContent = kpi1.mainText;
     var pctEl = el('mvKpiDeltaPct');
-    pctEl.textContent = fmtSign(two.deltaPct, '%', 2);
-    pctEl.className = 'mv-kpi-pill ' + (two.deltaPct >= 0 ? 'pos' : 'neg');
-    el('mvKpiSplit').textContent = '沪 ' + Math.round(shCur).toLocaleString('en-US') + '亿 · 深 ' + Math.round(szCur).toLocaleString('en-US') + '亿 · ' + baseShort + ' ' + fmtSign(two.deltaAmt, '亿', 0);
+    pctEl.textContent = kpi1.pctText;
+    pctEl.className = kpi1.pillCls;
+    el('mvKpiSplit').textContent = kpi1.subText;
 
     el('mvThBaseLabel').textContent = baseShort;
     el('mvThShareLabel').textContent = '占两市';
