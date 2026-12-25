@@ -16,16 +16,36 @@ def _em_snap_payload(ts: int = 1796873400):
     for key, secid, _, name, _ in mv.INDEX_SPECS:
         code6 = secid.split(".", 1)[1]
         base = 3000.0 if key == "sh000001" else 1000.0
+        is_main = key in ("sh000001", "sz399001")
         rows.append({
             "f2": base * 1.01,
             "f3": 1.0,
-            "f6": 500e8 if key in ("sh000001", "sz399001") else 100e8,
+            "f5": 200_000_000 if is_main else 50_000_000,
+            "f6": 500e8 if is_main else 100e8,
             "f12": code6,
             "f14": name,
             "f18": base,
+            "f34": 110_000_000 if is_main else 28_000_000,
+            "f35": 90_000_000 if is_main else 22_000_000,
+            "f62": -12.5e8 if key == "sh000001" else (8.4e8 if key == "sz399001" else 3.2e8),
+            "f66": 5.0e8 if key == "sh000001" else 2.0e8,
+            "f72": -17.5e8 if key == "sh000001" else 1.2e8,
+            "f78": -4.0e8,
+            "f84": 16.5e8,
             "f124": ts,
+            "f184": -0.25 if key == "sh000001" else (0.17 if key == "sz399001" else 0.32),
         })
     return {"data": {"diff": rows}}
+
+
+def _em_fflow_payload(secid: str, day: str = "2026-12-10"):
+    klines = []
+    target = -12.0e8 if secid == "1.000001" else (8.0e8 if secid == "0.399001" else 3.0e8)
+    for idx in range(1, 10):
+        slot = mv.SLOTS[idx]
+        val = target * (idx / 9.0)
+        klines.append(f"{day} {slot},{val:.1f}")
+    return {"data": {"klines": klines}}
 
 
 def _em_trends_payload(secid: str, ndays: int):
@@ -95,13 +115,16 @@ class MarketVolumeEngineTests(unittest.TestCase):
         mv._reset_state()
 
     def test_primary_eastmoney_fetches_all_8_indices_and_caches_snapshot(self):
-        calls = {"ulist": 0, "trends": 0}
+        calls = {"ulist": 0, "trends": 0, "fflow": 0}
 
         def fake_em_get(url, params):
             if "ulist" in url:
                 calls["ulist"] += 1
                 # 2026-12-10 09:39:00 Asia/Shanghai
                 return _em_snap_payload(ts=1796866740)
+            if "fflow" in url:
+                calls["fflow"] += 1
+                return _em_fflow_payload(params["secid"])
             calls["trends"] += 1
             return _em_trends_payload(params["secid"], int(params["ndays"]))
 
@@ -115,15 +138,42 @@ class MarketVolumeEngineTests(unittest.TestCase):
         self.assertEqual(first["trade_date"], "2026-12-10")
         self.assertEqual(calls["ulist"], 1)
         self.assertEqual(calls["trends"], 8)
+        self.assertEqual(calls["fflow"], 8)
         self.assertIs(first, second, "8 秒 TTL 内二次调用应直接命中内存快照")
 
-        # 全部 8 个指数（含中证2000）均可用，且快照额与今日分钟之和守恒
+        # 全部 8 个指数（含中证2000）均可用，快照额与今日分钟之和守恒，且含主力净流入、外盘比与 1m 净流入序列
+        sh = first["indices"]["sh000001"]
+        sz = first["indices"]["sz399001"]
+        self.assertAlmostEqual(sh["net_inflow"], -12.5, places=2)
+        self.assertAlmostEqual(sh["net_inflow_pct"], -0.25, places=2)
+        self.assertAlmostEqual(sh["super_inflow"], 5.0, places=2)
+        self.assertAlmostEqual(sh["outer_ratio"], 55.0, places=1)
+        self.assertAlmostEqual(sz["net_inflow"], 8.4, places=2)
         for key, _, _, _, _ in mv.INDEX_SPECS:
             item = first["indices"][key]
             self.assertTrue(item["available"], f"{key} should be available on eastmoney")
             self.assertAlmostEqual(sum(item["ta"]), item["snap_amt"], places=1)
             self.assertEqual(len(item["ya"]), len(mv.SLOTS))
             self.assertEqual(len(item["ma"]), len(mv.SLOTS))
+            self.assertEqual(len(item["tf"]), first["minute_idx"] + 1)
+            self.assertAlmostEqual(item["tf"][-1], item["net_inflow"], places=2,
+                                   msg="1m 净流入末端槽应与最新快照主力净流入对齐")
+
+    def test_fflow_kline_failure_is_soft_isolated_and_keeps_eastmoney_primary(self):
+        def fake_em_get(url, params):
+            if "ulist" in url:
+                return _em_snap_payload(ts=1796866740)
+            if "fflow" in url:
+                raise RuntimeError("fflow rate limited")
+            return _em_trends_payload(params["secid"], int(params["ndays"]))
+
+        with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get):
+            res = mv.get_market_volume()
+
+        self.assertEqual(res["source"], "eastmoney", "fflow 单独失败不得触发切向腾讯备源")
+        self.assertFalse(res["degraded"])
+        self.assertAlmostEqual(res["indices"]["sh000001"]["net_inflow"], -12.5, places=2)
+        self.assertIsNone(res["indices"]["sh000001"]["tf"])
 
     def test_fallback_to_tencent_degrades_only_csi2000_and_skips_1300(self):
         def fake_tc_get(url, *, encoding="utf-8"):
@@ -144,6 +194,9 @@ class MarketVolumeEngineTests(unittest.TestCase):
             if tc_code:
                 item = res["indices"][key]
                 self.assertTrue(item["available"])
+                self.assertIsNone(item["net_inflow"], "腾讯备源无指数主力资金流应置 None")
+                self.assertIsNone(item["outer_ratio"], "腾讯备源无指数有效内外盘应置 None")
+                self.assertIsNone(item["tf"])
                 self.assertEqual(len(item["ya"]), len(mv.SLOTS), "跳过 13:00 占位后严格为 241 槽位")
                 self.assertAlmostEqual(sum(item["ya"]), 2410.0, places=1)
                 self.assertAlmostEqual(sum(item["ta"]), item["snap_amt"], places=1)

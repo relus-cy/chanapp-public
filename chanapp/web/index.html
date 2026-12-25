@@ -1223,6 +1223,8 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   .mv-kpi-sub { font-size: 12px; color: var(--faint); line-height: 1.4; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .mv-kpi-pill { display: inline-flex; align-items: center; font-size: 12px; font-family: var(--mono); font-weight: 600; padding: 2px 7px; border-radius: var(--radius-xs); background: var(--raise); color: var(--fg); }
   .mv-kpi-pill.pos { background: var(--gold-soft); color: var(--gold); border: 1px solid var(--gold-line); }
+  .mv-kpi-pill.up { background: var(--up-soft); color: var(--up); border: 1px solid var(--up-line); }
+  .mv-kpi-pill.down { background: var(--down-soft); color: var(--down); border: 1px solid var(--down-line); }
   .mv-kpi-pill.neg { background: var(--raise); color: var(--dim); }
 
   .mv-help-tip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line2); font-size: 10px; color: var(--faint); cursor: help; flex-shrink: 0; }
@@ -1234,13 +1236,20 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
     transition: opacity .15s, transform .15s; pointer-events: none; text-align: left; font-weight: 400;
   }
 
-  .mv-grid { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr); gap: 14px; align-items: stretch; }
+  .mv-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); gap: 14px; align-items: stretch; }
   .mv-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-raise); overflow: hidden; min-width: 0; display: flex; flex-direction: column; }
   .mv-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; flex-shrink: 0; }
-  .mv-panel-title-wrap { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .mv-panel-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
   .mv-panel-title { font-size: 14px; font-weight: 600; margin: 0; line-height: 1.3; }
   .mv-panel-sub { font-size: 12px; color: var(--faint); white-space: nowrap; }
-  .mv-panel-actions { display: flex; align-items: center; gap: 6px; }
+  .mv-panel-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .mv-chk-pill {
+    display: inline-flex; align-items: center; gap: 5px; height: var(--ctl-h-sm); padding: 0 8px;
+    border-radius: var(--radius-s); border: 1px solid var(--line2); background: var(--bg);
+    font-size: 12px; color: var(--dim); cursor: pointer; user-select: none;
+  }
+  .mv-chk-pill input { margin: 0; accent-color: var(--gold); cursor: pointer; }
+  @media (hover:hover) { .mv-chk-pill:hover { color: var(--fg); border-color: var(--gold-dim); } }
 
   .mv-chart-box { position: relative; padding: 10px 14px 6px; flex: 1; display: flex; flex-direction: column; justify-content: center; }
   #mvCanvas { width: 100%; height: 276px; display: block; cursor: crosshair; }
@@ -1249,7 +1258,11 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   .mv-lg-line { width: 14px; height: 2px; border-radius: 1px; background: var(--gold); }
   .mv-lg-line.dash { background: none; border-top: 2px dashed var(--dim); height: 0; }
   .mv-lg-line.med { background: var(--line2); height: 2px; border-radius: 1px; }
+  .mv-lg-line.flow-up { background: var(--up); height: 2px; border-radius: 1px; }
+  .mv-lg-line.flow-down { background: var(--down); height: 2px; border-radius: 1px; }
   .mv-lg-bar { width: 8px; height: 10px; border-radius: 2px; background: var(--line2); }
+  .mv-lg-bar.up { background: var(--up); }
+  .mv-lg-bar.down { background: var(--down); }
   .mv-lg-bar.surge { background: var(--gold); }
   .mv-lg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gold); }
   .mv-chart-tip {
@@ -1307,16 +1320,26 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   #marketView .up { color: var(--up); }
   #marketView .down { color: var(--down); }
 
-  .mv-style-list { padding: 12px 16px 14px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
-  .mv-style-row { display: flex; flex-direction: column; gap: 4px; cursor: pointer; }
-  .mv-style-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; gap: 8px; }
-  .mv-style-name { font-weight: 550; color: var(--fg); display: inline-flex; align-items: center; gap: 6px; }
-  .mv-style-vals { font-family: var(--mono); font-size: 12px; display: inline-flex; gap: 8px; }
-  .mv-bar-track { position: relative; height: 7px; border-radius: 4px; background: var(--raise); overflow: hidden; }
+  .mv-bar-track { position: relative; width: 84px; height: 5px; border-radius: 99px; background: var(--raise); overflow: hidden; margin-top: 2px; }
   .mv-bar-center { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--line2); }
-  .mv-bar-fill { position: absolute; top: 0; bottom: 0; border-radius: 4px; transition: width .24s var(--ease), left .24s var(--ease); }
+  .mv-bar-fill { position: absolute; top: 0; bottom: 0; border-radius: 99px; transition: width .24s var(--ease), left .24s var(--ease); }
   .mv-bar-fill.pos { left: 50%; background: var(--gold); }
-  .mv-bar-fill.neg { background: var(--faint); opacity: .55; }
+  .mv-bar-fill.neg { background: var(--faint); opacity: .6; }
+  .mv-outer-track { width: 54px; height: 4px; border-radius: 99px; background: var(--down-soft); overflow: hidden; margin-top: 2px; }
+  .mv-outer-fill { height: 100%; background: var(--up); opacity: .82; border-radius: 99px; }
+
+  .mv-etf-body { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr); align-items: stretch; }
+  .mv-etf-chart-col { padding: 12px 16px 12px; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; border-right: 1px solid var(--line); }
+  .mv-etf-chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: var(--ctl-h-sm); margin-bottom: 6px; }
+  .mv-etf-chart-box { position: relative; }
+  #mvEtfCanvas { width: 100%; height: 292px; display: block; cursor: crosshair; }
+  .mv-etf-tbl-col { position: relative; min-width: 0; }
+  .mv-etf-tbl-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
+  .mv-etf-tbl-scroll thead th { position: sticky; top: 0; z-index: 4; background: var(--panel); box-shadow: 0 1px 0 var(--line); }
+  table.mv-tbl tbody tr.mv-etf-sub { cursor: default; background: var(--bg); }
+  @media (hover:hover) { table.mv-tbl tbody tr.mv-etf-sub:hover { background: var(--raise); } }
+  table.mv-tbl tbody tr.mv-etf-sub td { padding-top: 5px; padding-bottom: 5px; font-size: 12px; }
+  .mv-etf-exp-ic { display: inline-block; width: 12px; color: var(--faint); font-size: 11px; }
 
   .mv-thresh-box { padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; font-size: 12px; flex-shrink: 0; }
   .mv-thresh-box[hidden] { display: none; }
@@ -1358,6 +1381,9 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
     .mv-kpi-card:nth-child(1), .mv-kpi-card:nth-child(2) { border-bottom: 1px solid var(--line); }
     .mv-grid { grid-template-columns: minmax(0, 1fr); }
     .mv-feed-shell { min-height: 300px; }
+    .mv-etf-body { grid-template-columns: minmax(0, 1fr); }
+    .mv-etf-chart-col { border-right: 0; border-bottom: 1px solid var(--line); }
+    .mv-etf-tbl-scroll { position: static; max-height: 360px; }
   }
   @media (max-width: 760px) {
     .mv-scroll { padding: 12px; }
@@ -1777,26 +1803,29 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
       <div class="mv-kpi-grid">
         <div class="mv-kpi-card">
           <div class="mv-kpi-head"><span>沪深两市实时成交额</span><span class="mono faint" id="mvKpiTimeTag">截至 --:--</span></div>
-          <div class="mv-kpi-main"><span id="mvKpiTotal">--</span><span class="mv-kpi-unit">亿</span></div>
+          <div class="mv-kpi-main"><span id="mvKpiTotal">--</span><span class="mv-kpi-unit">亿</span><span class="mv-kpi-pill" id="mvKpiDeltaPct">--</span></div>
           <div class="mv-kpi-sub mono" id="mvKpiSplit">沪 -- · 深 --</div>
         </div>
-        <div class="mv-kpi-card">
-          <div class="mv-kpi-head"><span id="mvKpiBaseLabel">昨日成交对标</span><span class="mono faint" id="mvKpiBaseRef">--</span></div>
-          <div class="mv-kpi-main"><span id="mvKpiDeltaAmt">--</span><span class="mv-kpi-pill" id="mvKpiDeltaPct">--</span></div>
-          <div class="mv-kpi-sub mono" id="mvKpiDeltaSub">--</div>
-        </div>
-        <div class="mv-kpi-card">
+        <div class="mv-kpi-card" id="mvKpiRhythmCard">
           <div class="mv-kpi-head">
             <span>预测全天成交额</span>
-            <span class="mv-help-tip" tabindex="0" aria-label="预测口径说明">?<span class="mv-help-pop" id="mvPredExplain">按近4个历史交易日同分钟累计占比中位数外推全天成交额。</span></span>
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              <span class="mv-tag mv-tag-flat" id="mvKpiRhythmTag">平稳</span>
+              <span class="mv-help-tip" tabindex="0" aria-label="预测口径说明">?<span class="mv-help-pop" id="mvPredExplain">按近4个历史交易日同分钟累计占比中位数外推全天成交额。</span></span>
+            </span>
           </div>
           <div class="mv-kpi-main"><span id="mvKpiPred">--</span><span class="mv-kpi-unit">万亿</span></div>
           <div class="mv-kpi-sub mono" id="mvKpiPredSub">--</div>
         </div>
-        <div class="mv-kpi-card" id="mvKpiRhythmCard">
-          <div class="mv-kpi-head"><span>近 3 分钟量能节奏</span><span class="mv-tag mv-tag-flat" id="mvKpiRhythmTag">平稳</span></div>
-          <div class="mv-kpi-main"><span id="mvKpiRvol">--</span><span class="mv-kpi-unit">×</span></div>
-          <div class="mv-kpi-sub mono" id="mvKpiRhythmSub">--</div>
+        <div class="mv-kpi-card">
+          <div class="mv-kpi-head"><span>两市主力净流入</span><span class="mono faint" id="mvKpiFlowTag">截至 --:--</span></div>
+          <div class="mv-kpi-main"><span id="mvKpiFlow">--</span><span class="mv-kpi-unit" id="mvKpiFlowUnit">亿</span><span class="mv-kpi-pill" id="mvKpiFlowPct" hidden>--</span></div>
+          <div class="mv-kpi-sub mono" id="mvKpiFlowSub">--</div>
+        </div>
+        <div class="mv-kpi-card">
+          <div class="mv-kpi-head"><span id="mvKpiEtfTitle">汇金宽基 ETF</span><span class="mono faint" id="mvKpiEtfDate">--</span></div>
+          <div class="mv-kpi-main"><span id="mvKpiEtfNet">--</span><span class="mv-kpi-unit" id="mvKpiEtfUnit">亿</span></div>
+          <div class="mv-kpi-sub mono" id="mvKpiEtfSub">--</div>
         </div>
       </div>
 
@@ -1804,74 +1833,32 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
         <div class="mv-panel" id="mvChartPanel">
           <div class="mv-panel-head">
             <div class="mv-panel-title-wrap">
-              <h2 class="mv-panel-title" id="mvChartTitle">沪深两市 · 量能走势</h2>
+              <h2 class="mv-panel-title" id="mvChartTitle">沪深两市</h2>
               <span class="mv-panel-sub mono" id="mvChartSub"></span>
             </div>
             <div class="mv-panel-actions">
               <button type="button" class="soft-btn" id="mvResetTwoBtn" hidden>回到沪深两市</button>
+              <label class="mv-chk-pill"><input type="checkbox" id="mvOverlayFlowChk" checked><span>主力净流入</span></label>
             </div>
           </div>
           <div class="mv-chart-box">
             <canvas id="mvCanvas"></canvas>
             <div class="mv-chart-tip" id="mvChartTip"></div>
           </div>
-          <div class="mv-chart-legend" id="mvChartLegend">
-            <span class="mv-lg-item"><span class="mv-lg-line"></span>今日累计</span>
-            <span class="mv-lg-item"><span class="mv-lg-line dash"></span>昨日对标</span>
-            <span class="mv-lg-item"><span class="mv-lg-line med"></span>5日对比</span>
-            <span class="mv-lg-item"><span class="mv-lg-bar"></span>今日单分</span>
-            <span class="mv-lg-item"><span class="mv-lg-bar surge"></span>短时放量</span>
-            <span class="mv-lg-item"><span class="mv-lg-dot"></span>放量触发</span>
-          </div>
-        </div>
-
-        <div class="mv-panel" id="mvStylePanel">
-          <div class="mv-panel-head">
-            <div class="mv-panel-title-wrap">
-              <h2 class="mv-panel-title">宽基放缩量对比</h2>
-              <span class="mv-panel-sub" id="mvStyleSub">昨日成交对标</span>
-            </div>
-          </div>
-          <div class="mv-style-list" id="mvStyleBars"></div>
-        </div>
-
-        <div class="mv-panel" id="mvTablePanel">
-          <div class="mv-panel-head">
-            <div class="mv-panel-title-wrap">
-              <h2 class="mv-panel-title">两市与核心宽基量能明细</h2>
-            </div>
-            <div class="mv-panel-actions">
-              <button type="button" class="soft-btn" id="mvResetOrderBtn" hidden>恢复默认顺序</button>
-            </div>
-          </div>
-          <div class="mv-tbl-wrap">
-            <table class="mv-tbl">
-              <thead>
-                <tr>
-                  <th>指数 / 涨跌</th>
-                  <th data-sort="cur" aria-sort="none">实时成交额<span class="mv-sort-ind"></span></th>
-                  <th id="mvThBase" data-sort="deltaPct" aria-sort="none"><span id="mvThBaseLabel">昨日对标</span><span class="mv-sort-ind"></span></th>
-                  <th data-sort="pred" aria-sort="none">预测全天<span class="mv-sort-ind"></span></th>
-                  <th data-sort="share" aria-sort="none"><span id="mvThShareLabel">占两市 (昨日对标)</span><span class="mv-sort-ind"></span></th>
-                  <th data-sort="rvol" aria-sort="none">近3分 RVOL<span class="mv-sort-ind"></span></th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody id="mvIdxTbody"></tbody>
-            </table>
-          </div>
+          <div class="mv-chart-legend" id="mvChartLegend"></div>
         </div>
 
         <div class="mv-panel" id="mvFeedPanel">
           <div class="mv-panel-head">
             <div class="mv-panel-title-wrap">
-              <h2 class="mv-panel-title">短时快速放量提醒</h2>
+              <h2 class="mv-panel-title">盘中放量与护盘异动</h2>
               <span class="mv-panel-sub mono" id="mvFeedCount">0 条</span>
             </div>
             <div class="mv-panel-actions">
               <div class="seg" id="mvFeedFilterSeg">
                 <button type="button" data-f="all" class="active">全部</button>
-                <button type="button" data-f="cur">当前</button>
+                <button type="button" data-f="idx">指数</button>
+                <button type="button" data-f="etf">汇金ETF</button>
               </div>
               <button type="button" class="soft-btn" id="mvMarkReadBtn" disabled>已读</button>
               <button type="button" class="soft-btn" id="mvThreshBtn">设置</button>
@@ -1900,6 +1887,96 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
           </div>
           <div class="mv-feed-shell">
             <div class="mv-feed-list" id="mvFeedList"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mv-panel" id="mvTablePanel">
+        <div class="mv-panel-head">
+          <div class="mv-panel-title-wrap">
+            <h2 class="mv-panel-title">两市与核心宽基明细</h2>
+          </div>
+          <div class="mv-panel-actions">
+            <button type="button" class="soft-btn" id="mvResetOrderBtn" hidden>恢复默认顺序</button>
+          </div>
+        </div>
+        <div class="mv-tbl-wrap">
+          <table class="mv-tbl">
+            <thead>
+              <tr>
+                <th>指数 / 涨跌</th>
+                <th data-sort="cur" aria-sort="none">实时成交额<span class="mv-sort-ind"></span></th>
+                <th id="mvThBase" data-sort="deltaPct" aria-sort="none"><span id="mvThBaseLabel">昨日对标</span><span class="mv-sort-ind"></span></th>
+                <th data-sort="netFlow" aria-sort="none">主力净流入<span class="mv-sort-ind"></span></th>
+                <th data-sort="outerRatio" aria-sort="none">主动买盘<span class="mv-sort-ind"></span></th>
+                <th data-sort="share" aria-sort="none"><span id="mvThShareLabel">占两市</span><span class="mv-sort-ind"></span></th>
+                <th data-sort="rvol" aria-sort="none">近3分 RVOL<span class="mv-sort-ind"></span></th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="mvIdxTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="mv-panel" id="mvEtfPanel">
+        <div class="mv-panel-head">
+          <div class="mv-panel-title-wrap">
+            <h2 class="mv-panel-title">核心宽基 ETF 净申赎</h2>
+            <div class="seg" id="mvEtfPoolSeg" role="group" aria-label="宽基 ETF 统计池">
+              <button type="button" data-pool="huijin23" class="active">汇金 23 只</button>
+              <button type="button" data-pool="all35">全部 35 只</button>
+            </div>
+            <span class="mv-panel-sub mono" id="mvEtfStatusTxt"></span>
+          </div>
+          <div class="mv-panel-actions">
+            <div class="seg" id="mvEtfMetricSeg" role="group" aria-label="历史曲线指标">
+              <button type="button" data-metric="cum" class="active">累计净买入</button>
+              <button type="button" data-metric="hold">持仓市值</button>
+            </div>
+            <div class="seg" id="mvEtfRangeSeg" role="group" aria-label="历史区间">
+              <button type="button" data-range="22">1月</button>
+              <button type="button" data-range="120">半年</button>
+              <button type="button" data-range="250">1年</button>
+              <button type="button" data-range="2023-10-16">23.10起</button>
+              <button type="button" data-range="0" class="active">5年</button>
+            </div>
+          </div>
+        </div>
+        <div class="mv-etf-body">
+          <div class="mv-etf-chart-col">
+            <div class="mv-etf-chart-head">
+              <div class="mv-panel-title-wrap">
+                <span style="font-size:13px;font-weight:600;" id="mvEtfChartTitle">汇金 23 只 · 上证指数</span>
+                <span class="mv-panel-sub mono" id="mvEtfChartSummary"></span>
+              </div>
+              <button type="button" class="soft-btn" id="mvResetEtfGroupBtn" hidden>回到全池</button>
+            </div>
+            <div class="mv-etf-chart-box">
+              <canvas id="mvEtfCanvas"></canvas>
+              <div class="mv-chart-tip" id="mvEtfTip"></div>
+            </div>
+            <div class="mv-chart-legend" style="padding:8px 0 0;">
+              <span class="mv-lg-item"><span class="mv-lg-bar up"></span>净申购</span>
+              <span class="mv-lg-item"><span class="mv-lg-bar down"></span>净赎回</span>
+              <span class="mv-lg-item"><span class="mv-lg-line"></span><span id="mvEtfCurveLegend">累计净买入</span></span>
+              <span class="mv-lg-item"><span class="mv-lg-line dash"></span><span id="mvEtfIdxLegend">上证指数</span></span>
+            </div>
+          </div>
+          <div class="mv-etf-tbl-col">
+            <div class="mv-etf-tbl-scroll">
+              <table class="mv-tbl">
+                <thead>
+                  <tr>
+                    <th>宽基类别</th>
+                    <th>盘中额 / RVOL</th>
+                    <th id="mvEtfThLatest">最新净申赎</th>
+                    <th>近5日</th>
+                  </tr>
+                </thead>
+                <tbody id="mvEtfGroupTbody"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>

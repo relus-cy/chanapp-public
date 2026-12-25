@@ -42,6 +42,7 @@ _EM_HEADERS = {
 }
 _EM_ULIST_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get"
 _EM_TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get"
+_EM_FFLOW_URL = "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get"
 _TC_QT_URL = "https://qt.gtimg.cn/q={codes}"
 _TC_FDAYS_URL = "https://web.ifzq.gtimg.cn/appstock/app/day/query?code={code}"
 
@@ -164,12 +165,16 @@ def _build_baseline_from_days(day_maps: dict[str, list[float]], hist_days: list[
 # ---------- 东方财富主源 ----------
 
 
+def _yi_or_none(raw: float | None) -> float | None:
+    return round(raw / 1e8, 2) if raw is not None else None
+
+
 def _fetch_em_snapshots() -> tuple[str | None, str | None, dict[str, dict]]:
     secids = ",".join(spec[1] for spec in INDEX_SPECS)
     payload = _em_get_json(_EM_ULIST_URL, {
         "fltt": 2,
         "secids": secids,
-        "fields": "f2,f3,f6,f12,f14,f18,f124",
+        "fields": "f2,f3,f5,f6,f12,f14,f18,f34,f35,f62,f66,f72,f78,f84,f124,f184",
     })
     diff = (payload.get("data") or {}).get("diff") or []
     by_code = {str(item.get("f12")): item for item in diff if item.get("f12") is not None}
@@ -182,13 +187,27 @@ def _fetch_em_snapshots() -> tuple[str | None, str | None, dict[str, dict]]:
             continue
         price = _finite(item.get("f2"))
         pct = _finite(item.get("f3"))
+        vol_raw = _finite(item.get("f5"))
         amt_raw = _finite(item.get("f6"))
         pc = _finite(item.get("f18"))
+        outer_raw = _finite(item.get("f34"))
+        inner_raw = _finite(item.get("f35"))
+        net_raw = _finite(item.get("f62"))
+        super_raw = _finite(item.get("f66"))
+        large_raw = _finite(item.get("f72"))
+        med_raw = _finite(item.get("f78"))
+        small_raw = _finite(item.get("f84"))
         ts = _finite(item.get("f124"))
+        net_pct = _finite(item.get("f184"))
         if price is None or amt_raw is None:
             continue
         if ts and ts > latest_ts:
             latest_ts = ts
+        outer_ratio = None
+        if outer_raw is not None and outer_raw >= 0:
+            denom = (outer_raw + inner_raw) if (inner_raw is not None and (outer_raw + inner_raw) > 0) else (vol_raw or 0.0)
+            if denom > 0 and outer_raw > 0:
+                outer_ratio = round(max(0.0, min(100.0, outer_raw / denom * 100.0)), 1)
         out[key] = {
             "name": name,
             "secid": secid,
@@ -198,6 +217,13 @@ def _fetch_em_snapshots() -> tuple[str | None, str | None, dict[str, dict]]:
             "pct": round(pct, 2) if pct is not None else (round((price / pc - 1) * 100, 2) if pc else 0.0),
             "pc": round(pc, 2) if pc is not None else None,
             "snap_amt": round(amt_raw / 1e8, 2),
+            "net_inflow": _yi_or_none(net_raw),
+            "net_inflow_pct": round(net_pct, 2) if net_pct is not None else None,
+            "super_inflow": _yi_or_none(super_raw),
+            "large_inflow": _yi_or_none(large_raw),
+            "med_inflow": _yi_or_none(med_raw),
+            "small_inflow": _yi_or_none(small_raw),
+            "outer_ratio": outer_ratio,
         }
     if "sh000001" not in out or "sz399001" not in out:
         raise RuntimeError("东财快照缺少上证或深证指数")
@@ -208,6 +234,50 @@ def _fetch_em_snapshots() -> tuple[str | None, str | None, dict[str, dict]]:
         snap_date = dt.strftime("%Y-%m-%d")
         snap_time = dt.strftime("%Y-%m-%d %H:%M:%S")
     return snap_date, snap_time, out
+
+
+def _fetch_em_fflow_for(secid: str) -> tuple[str | None, list[float]]:
+    """拉取东财当日 1 分钟主力净流入累计曲线（软依赖，单标异常由调用方吞掉隔离）。"""
+    payload = _em_get_json(_EM_FFLOW_URL, {
+        "lmt": 0,
+        "klt": 1,
+        "secid": secid,
+        "fields1": "f1,f2,f3,f7",
+        "fields2": "f51,f52",
+    })
+    klines = (payload.get("data") or {}).get("klines") or []
+    pts: dict[int, float] = {}
+    trade_day: str | None = None
+    last_idx = -1
+    for row in klines:
+        parts = str(row).split(",")
+        if len(parts) < 2:
+            continue
+        ts_str = parts[0]
+        if len(ts_str) < 16:
+            continue
+        day, hm = ts_str[:10], ts_str[11:16]
+        idx = _slot_from_hm(hm)
+        val = _finite(parts[1])
+        if idx is None or val is None:
+            continue
+        if trade_day is None or day >= trade_day:
+            if trade_day is not None and day > trade_day:
+                pts.clear()
+                last_idx = -1
+            trade_day = day
+            pts[idx] = round(val / 1e8, 2)
+            if idx > last_idx:
+                last_idx = idx
+    if trade_day is None or last_idx < 0:
+        return None, []
+    series: list[float] = []
+    carry = 0.0
+    for i in range(last_idx + 1):
+        if i in pts:
+            carry = pts[i]
+        series.append(carry)
+    return trade_day, series
 
 
 def _fetch_em_trends_for(secid: str, ndays: int) -> tuple[str | None, list[str], dict[str, list[float]], dict[str, list[float]]]:
@@ -386,6 +456,21 @@ def _patch_live_tip(today_amts: list[float], today_prices: list[float], snap: di
     return ta, tp
 
 
+def _patch_flow_tip(today_flows: list[float] | None, snap: dict, target_idx: int | None) -> list[float] | None:
+    """将当日 1 分钟累计主力净流入序列延伸并对齐至最新快照值。"""
+    if not today_flows:
+        return None
+    tf = list(today_flows)
+    if target_idx is not None and target_idx >= len(tf):
+        carry = tf[-1]
+        while len(tf) <= target_idx:
+            tf.append(carry)
+    net_now = snap.get("net_inflow")
+    if net_now is not None and tf:
+        tf[-1] = round(net_now, 2)
+    return tf
+
+
 def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
     st = _source_state.setdefault(source, {
         "baseline_day": None,
@@ -394,11 +479,13 @@ def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
         "today_ts": 0.0,
         "today_amts": {},
         "today_prices": {},
+        "today_flows": {},
         "snap_ts": 0.0,
         "snap_date": None,
         "snap_time": None,
         "snaps": {},
     })
+    st.setdefault("today_flows", {})
 
     # 1) 快照：8 秒 TTL（批量 1 次请求）
     if force or not st["snaps"] or (now_mono - st["snap_ts"]) >= SNAPSHOT_TTL_S:
@@ -437,6 +524,17 @@ def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
                 st["baselines"][key] = _build_baseline_from_days(amap, hdays)
             st["today_amts"][key] = amap[day]
             st["today_prices"][key] = pmap[day]
+            if source == "eastmoney":
+                try:
+                    f_day, f_series = _fetch_em_fflow_for(secid)
+                    if f_day == day and f_series:
+                        st["today_flows"][key] = f_series
+                    elif need_baseline:
+                        st["today_flows"].pop(key, None)
+                except Exception as exc:
+                    log.debug("指数分钟资金流拉取跳过 key=%s: %s", key, exc)
+                    if need_baseline:
+                        st["today_flows"].pop(key, None)
         if not st["today_amts"].get("sh000001") or not st["today_amts"].get("sz399001"):
             raise RuntimeError(f"{source} 缺少上证或深证分时序列")
         st["baseline_day"] = trade_day or snap_date
@@ -455,6 +553,7 @@ def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
         base = st["baselines"].get(key)
         ta_raw = st["today_amts"].get(key)
         tp_raw = st["today_prices"].get(key)
+        tf_raw = st["today_flows"].get(key) if source == "eastmoney" else None
         if not snap or not snap.get("available") or not base or not ta_raw:
             indices_out[key] = {
                 "name": name,
@@ -464,6 +563,7 @@ def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
             }
             continue
         ta, tp = _patch_live_tip(ta_raw, tp_raw or [], snap, target_idx) if same_day_snap else (list(ta_raw), list(tp_raw or []))
+        tf = _patch_flow_tip(tf_raw, snap, target_idx) if (same_day_snap and tf_raw) else (list(tf_raw) if tf_raw else None)
         if key in ("sh000001", "sz399001"):
             minute_idx = max(minute_idx, len(ta) - 1)
         indices_out[key] = {
@@ -475,8 +575,16 @@ def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
             "price": snap.get("price"),
             "pct": snap.get("pct"),
             "snap_amt": snap.get("snap_amt"),
+            "net_inflow": snap.get("net_inflow"),
+            "net_inflow_pct": snap.get("net_inflow_pct"),
+            "super_inflow": snap.get("super_inflow"),
+            "large_inflow": snap.get("large_inflow"),
+            "med_inflow": snap.get("med_inflow"),
+            "small_inflow": snap.get("small_inflow"),
+            "outer_ratio": snap.get("outer_ratio"),
             "tp": tp,
             "ta": ta,
+            "tf": tf,
             "ya": base["ya"],
             "ma": base["ma"],
             "af": base["af"],
@@ -492,6 +600,12 @@ def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
             item["tp"].append(item["tp"][-1] if item["tp"] else (item.get("price") or 0.0))
         item["ta"] = item["ta"][: minute_idx + 1]
         item["tp"] = item["tp"][: minute_idx + 1]
+        if item.get("tf"):
+            while len(item["tf"]) <= minute_idx:
+                item["tf"].append(item["tf"][-1])
+            item["tf"] = item["tf"][: minute_idx + 1]
+            if same_day_snap and item.get("net_inflow") is not None:
+                item["tf"][-1] = round(item["net_inflow"], 2)
 
     return {
         "mode": "real",

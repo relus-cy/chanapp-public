@@ -44,9 +44,9 @@ function makeSampleData(opts = {}) {
     current_slot: mv.SLOTS[n - 1],
     hist_days: ['2026-12-08', '2026-12-09'],
     indices: {
-      sh000001: { name: '上证指数', secid: '1.000001', available: true, can_kline: true, pc: 3600, price: shTp[n - 1], pct: 0.5, snap_amt: shTa.reduce((a, b) => a + b, 0), ta: shTa, tp: shTp, ya: makeDay(25), ma: makeDay(28), af: 6700 },
-      sz399001: { name: '深证成指', secid: '0.399001', available: true, can_kline: true, pc: 10600, price: szTp[n - 1], pct: 0.9, snap_amt: szTa.reduce((a, b) => a + b, 0), ta: szTa, tp: szTp, ya: makeDay(35), ma: makeDay(38), af: 9100 },
-      sh000688: { name: '科创50', secid: '1.000688', available: true, can_kline: true, pc: 1400, price: kcTp[n - 1], pct: 1.2, snap_amt: kcTa.reduce((a, b) => a + b, 0), ta: kcTa, tp: kcTp, ya: makeDay(4), ma: makeDay(4), af: 964 },
+      sh000001: { name: '上证指数', secid: '1.000001', available: true, can_kline: true, pc: 3600, price: shTp[n - 1], pct: 0.5, snap_amt: shTa.reduce((a, b) => a + b, 0), net_inflow: -9.4, net_inflow_pct: -1.25, super_inflow: 3.5, outer_ratio: 48.5, ta: shTa, tp: shTp, tf: Array.from({ length: n }, (_, i) => -9.4 * ((i + 1) / n)), ya: makeDay(25), ma: makeDay(28), af: 6700 },
+      sz399001: { name: '深证成指', secid: '0.399001', available: true, can_kline: true, pc: 10600, price: szTp[n - 1], pct: 0.9, snap_amt: szTa.reduce((a, b) => a + b, 0), net_inflow: -9.5, net_inflow_pct: -0.95, super_inflow: 30.9, outer_ratio: 48.8, ta: szTa, tp: szTp, tf: Array.from({ length: n }, (_, i) => -9.5 * ((i + 1) / n)), ya: makeDay(35), ma: makeDay(38), af: 9100 },
+      sh000688: { name: '科创50', secid: '1.000688', available: true, can_kline: true, pc: 1400, price: kcTp[n - 1], pct: 1.2, snap_amt: kcTa.reduce((a, b) => a + b, 0), net_inflow: 4.2, net_inflow_pct: 3.5, outer_ratio: 56.4, ta: kcTa, tp: kcTp, tf: Array.from({ length: n }, (_, i) => 4.2 * ((i + 1) / n)), ya: makeDay(4), ma: makeDay(4), af: 964 },
       csi932000: { name: '中证2000', secid: '2.932000', available: opts.source !== 'tencent', can_kline: false },
     },
   };
@@ -65,6 +65,10 @@ assert.equal(twoYday.available, true);
 assert.equal(Math.round(twoYday.cur), 25 * 70, '两市累计应为沪+深');
 assert.equal(Math.round(twoYday.baseSame), 25 * 60, '昨日同期应为沪+深昨日累加');
 assert.ok(twoYday.deltaAmt > 0 && twoYday.deltaPct > 15);
+assert.equal(twoYday.netFlow, -18.9, '两市主力净流入应为沪+深相加');
+assert.equal(twoYday.superFlow, 34.4, '两市超大单净额应为沪+深相加');
+assert.equal(twoYday.outerRatio, null, '两市合计行不跨市合算手数外盘比');
+assert.equal(mv.computeMetrics(d1, 'sh000688', 'yday').outerRatio, 56.4);
 const twoMed = mv.computeMetrics(d1, 'two', 'med4');
 assert.equal(Math.round(twoMed.baseSame), 25 * 66, '切近4日中位应使用 ma 序列');
 
@@ -96,11 +100,33 @@ const dTc = makeSampleData({ source: 'tencent' });
 assert.equal(mv.computeMetrics(dTc, 'csi932000', 'yday').available, false);
 assert.equal(mv.computeMetrics(dTc, 'two', 'yday').available, true);
 
-// 4. 合并图图例、基准命名、排序与提醒标的过滤
-const lgCombo = mv.chartLegendItems('combo', 'yday');
-assert.deepEqual(lgCombo.map(x => x.label), ['今日累计', '昨日对标', '5日对比', '今日单分', '短时放量', '放量触发']);
+// 4. 合并图图例（含主力净流入开关）、基准命名、排序与异动合流
+const lgNoFlow = mv.chartLegendItems('combo', 'yday', false);
+assert.deepEqual(lgNoFlow.map(x => x.label), ['今日累计', '昨日对标', '5日对比', '今日单分', '短时放量', '放量触发']);
+const lgWithFlow = mv.chartLegendItems('combo', 'yday', true);
+assert.ok(lgWithFlow.some(x => x.label === '主力净流入'), '开启资金叠加且有数据时图例应包含主力净流入');
 assert.equal(mv.baseDisplayName('yday'), '昨日成交对标');
 assert.equal(mv.baseDisplayName('med4'), '5日成交对比');
+
+// 指数异动与 ETF 护盘脉冲合流排序及筛选
+const mergedEv = mv.mergeSurgeEvents(
+  [{ id: '1', kind: 'idx', idx: 20, key: 'sh000688', rvol: 2.1 }],
+  [{ id: '2', kind: 'etf', idx: 24, key: 'sh510300', rvol: 4.5 }]
+);
+assert.deepEqual(mergedEv.map(x => x.id), ['2', '1'], '应按分钟槽倒序合流指数与 ETF 异动');
+
+// ETF 5 年历史区间切片与区间累计净买入计算
+const sliced = mv.sliceEtfDailyWindow(
+  {
+    dates: ['2022-04-25', '2023-10-16', '2024-02-05', '2026-12-23'],
+    net_buy: [10, 50, 120, -20],
+    hold_mv: [1000, 1500, 2200, 3100],
+    index_close: [2900, 3080, 2700, 3578],
+  },
+  '2023-10-16'
+);
+assert.deepEqual(sliced.dates, ['2023-10-16', '2024-02-05', '2026-12-23']);
+assert.deepEqual(sliced.cumNetBuy, [50, 170, 150], '区间累计净买入应从所选窗口起点累加');
 
 // 拖拽自定义顺序：两市始终置顶，其余宽基按拖拽重排
 const reordered = mv.reorderKeys(mv.ORDER, 'sz399006', 'sh000016');
@@ -108,18 +134,22 @@ assert.equal(reordered[0], 'two', '两市合计行必须固定首行');
 assert.equal(reordered[1], 'sz399006', '创业板指应移至上证50位置');
 assert.equal(reordered[2], 'sh000016');
 
-// 点击表头按列排序：可用宽基按成交额降序/升序，不可用行沉底
+// 点击表头按列排序：支持成交额、RVOL、主力净流入与主动买盘外盘比，不可用或空值沉底
 const metricsMap = {
-  two: { key: 'two', available: true, cur: 10000, deltaPct: 5, pred: 20000, rvol: 1.2 },
-  sh000016: { key: 'sh000016', available: true, cur: 800, deltaPct: -2, pred: 1600, rvol: 0.9 },
-  sh000300: { key: 'sh000300', available: true, cur: 3200, deltaPct: 8, pred: 6400, rvol: 1.5 },
-  sh000688: { key: 'sh000688', available: true, cur: 1100, deltaPct: 18, pred: 2200, rvol: 2.3 },
-  sh000852: { key: 'sh000852', available: true, cur: 2100, deltaPct: 11, pred: 4200, rvol: 1.7 },
+  two: { key: 'two', available: true, cur: 10000, deltaPct: 5, netFlow: -18.9, outerRatio: null, rvol: 1.2 },
+  sh000016: { key: 'sh000016', available: true, cur: 800, deltaPct: -2, netFlow: -20.5, outerRatio: 46.8, rvol: 0.9 },
+  sh000300: { key: 'sh000300', available: true, cur: 3200, deltaPct: 8, netFlow: -25.6, outerRatio: 49.0, rvol: 1.5 },
+  sh000688: { key: 'sh000688', available: true, cur: 1100, deltaPct: 18, netFlow: -3.0, outerRatio: 50.9, rvol: 2.3 },
+  sh000852: { key: 'sh000852', available: true, cur: 2100, deltaPct: 11, netFlow: 25.1, outerRatio: 55.8, rvol: 1.7 },
   csi932000: { key: 'csi932000', available: false },
-  sz399006: { key: 'sz399006', available: true, cur: 2600, deltaPct: 14, pred: 5200, rvol: 1.9 },
+  sz399006: { key: 'sz399006', available: true, cur: 2600, deltaPct: 14, netFlow: 3.9, outerRatio: 52.1, rvol: 1.9 },
 };
 const byCurDesc = mv.sortRowKeys(mv.ORDER, metricsMap, 'cur', 'desc');
 assert.deepEqual(byCurDesc, ['two', 'sh000300', 'sz399006', 'sh000852', 'sh000688', 'sh000016', 'csi932000'], '按成交额降序且不可用沉底');
+const byFlowDesc = mv.sortRowKeys(mv.ORDER, metricsMap, 'netFlow', 'desc');
+assert.deepEqual(byFlowDesc, ['two', 'sh000852', 'sz399006', 'sh000688', 'sh000016', 'sh000300', 'csi932000'], '按主力净流入降序');
+const byOuterDesc = mv.sortRowKeys(mv.ORDER, metricsMap, 'outerRatio', 'desc');
+assert.deepEqual(byOuterDesc, ['two', 'sh000852', 'sz399006', 'sh000688', 'sh000300', 'sh000016', 'csi932000'], '按主动买盘占比降序');
 const byRvolAsc = mv.sortRowKeys(mv.ORDER, metricsMap, 'rvol', 'asc');
 assert.deepEqual(byRvolAsc, ['two', 'sh000016', 'sh000300', 'sh000852', 'sz399006', 'sh000688', 'csi932000'], '按 RVOL 升序且不可用沉底');
 
@@ -130,14 +160,24 @@ const onlyKc = mv.detectSurges(d1, { rvolTh: 1.8, accelTh: 1.45, cooldown: 5, al
 assert.equal(onlyKc.length, 1);
 assert.equal(onlyKc[0].key, 'sh000688');
 assert.deepEqual(mv.normalizeAlertKeys([]), [], '允许全部取消勾选');
-assert.deepEqual(mv.normalizeAlertKeys(null), mv.ORDER, '缺失配置时默认全选');
+assert.deepEqual(mv.normalizeAlertKeys(null), mv.ALERT_ALL_KEYS, '缺失配置时默认全选（含汇金ETF）');
+assert.deepEqual(mv.normalizeAlertKeys(['two', 'etf']), ['two', 'etf'], '支持单独勾选两市与汇金ETF提醒');
 
-// 5. HTML 结构、文案清理与夜间主题滚动条契约
-for (const id of ['sbNav', 'navStock', 'navMarket', 'navSurgeCount', 'mvHeader', 'marketView', 'mvChartPanel', 'mvChartLegend', 'mvResetTwoBtn', 'mvResetOrderBtn', 'mvAlertTargets', 'mvMarkReadBtn', 'ftMarketTicker', 'metaBar']) {
+// 5. HTML 结构、去重合并、宽屏固定高度内滚与文案洁净度契约
+for (const id of [
+  'sbNav', 'navStock', 'navMarket', 'navSurgeCount', 'mvHeader', 'marketView',
+  'mvChartPanel', 'mvOverlayFlowChk', 'mvChartLegend', 'mvResetTwoBtn',
+  'mvTablePanel', 'mvResetOrderBtn', 'mvFeedPanel', 'mvAlertTargets', 'mvMarkReadBtn',
+  'mvEtfPanel', 'mvEtfPoolSeg', 'mvEtfMetricSeg', 'mvEtfRangeSeg', 'mvEtfCanvas', 'mvEtfGroupTbody',
+  'ftMarketTicker', 'metaBar',
+]) {
   assert.match(html, new RegExp('id="' + id + '"'), 'index.html 必须包含 #' + id);
 }
-assert.ok(!html.includes('同源比同源'), '冗余功能描述词应已清理');
-assert.ok(!html.includes('点击下方宽基行可切图'), '操作引导副标应已清理');
+assert.ok(!html.includes('id="mvStylePanel"'), '已合并进明细表微条的重复宽基对比面板应已删除');
+for (const banned of ['同源比同源', '点击下方宽基行可切图', '点击任意行切换', '按宽基归集（点行', '盘中 T+0 vs 份额', '超大单+大单', '公式：(T份额']) {
+  assert.ok(!html.includes(banned), '无必要副标题与功能描述词必须清理: ' + banned);
+}
+assert.match(html, /\.mv-etf-tbl-scroll\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/, '宽屏下 ETF 右侧归集表必须锚定左图高度内滚以防展开跳动');
 assert.ok(html.includes('昨日成交对标') && html.includes('5日成交对比'), '基准按钮应采用清晰命名');
 assert.match(html, /\.soft-btn\[hidden\]\s*\{\s*display:\s*none;\s*\}/, 'hidden 的 .soft-btn（如回到沪深两市）必须真正隐藏');
 assert.match(html, /color-scheme:\s*dark/, '夜间主题必须声明 color-scheme: dark');

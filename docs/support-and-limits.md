@@ -86,7 +86,7 @@ chanapp 不代供数据。使用在线来源需要使用者自行开通，并在
 
 ### 目前在用的数据源
 
-目前在用的数据源：A 股 麦蕊智数（mairui）、BaoStock、通达信（pytdx）、东方财富、腾讯；港股 长桥（Longbridge）、Yahoo Finance、东方财富、腾讯。
+目前在用的数据源：A 股 麦蕊智数（mairui）、BaoStock、通达信（pytdx）、东方财富、腾讯、新浪财经、上交所、深交所；港股 长桥（Longbridge）、Yahoo Finance、东方财富、腾讯。
 
 ### 再接入来源需要的能力
 

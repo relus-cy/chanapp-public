@@ -93,6 +93,7 @@ from chanapp.engine import chart_payload as engine_chart_payload  # noqa: E402
 from chanapp.engine import data as engine_data  # noqa: E402
 from chanapp.engine import data_identity  # noqa: E402
 from chanapp.engine import display_feed as engine_feed  # noqa: E402
+from chanapp.engine import etf_flow as engine_etf_flow  # noqa: E402
 from chanapp.engine import instance_paths, period_preferences  # noqa: E402
 from chanapp.engine import market_volume as engine_market_volume  # noqa: E402
 from chanapp.engine import search as engine_search  # noqa: E402
@@ -715,6 +716,26 @@ def api_market_volume(force: bool = Query(False)):
         body = engine_market_volume.get_market_volume(force=force)
     except Exception as e:
         raise HTTPException(status_code=502, detail="大盘量能暂不可用") from e
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/etf-flow")
+def api_etf_flow(
+    pool: str = Query("huijin23"),
+    force: bool = Query(False),
+):
+    """核心宽基 ETF（汇金池）盘中脉冲与盘后官方份额净申赎序列（显示层，不经 K 线事实库）。"""
+    if engine_data.is_demo():
+        return JSONResponse(
+            {"mode": "demo", "available": False, "pool": pool, "groups": [], "surges": [], "daily": {"available": False}},
+            headers={"Cache-Control": "no-store"},
+        )
+    try:
+        body = engine_etf_flow.get_etf_flow(pool=pool, force=force)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail="宽基 ETF 数据暂不可用") from e
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
 
