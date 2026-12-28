@@ -124,22 +124,37 @@ async def lifespan(app: FastAPI):
 async def collector_lifespan():
     started = False
     sampler_started = False
+    mv_sampler_started = False
+    etf_sampler_started = False
     try:
         started = engine_data.start_collector(lambda: [w["code"] for w in _read_watchlist_raw()])
     except Exception:
         log.error("采集器启动失败", exc_info=True)
     if started:
-        try:
-            sampler_started = engine_sector_flow.start_sampler(
-                lambda: engine_session.is_session_open(
-                    datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None), "cn"
-                )
+        def _is_cn_open() -> bool:
+            return engine_session.is_session_open(
+                datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None), "cn"
             )
+
+        try:
+            sampler_started = engine_sector_flow.start_sampler(_is_cn_open)
         except Exception:
             log.error("板块资金采样器启动失败", exc_info=True)
+        try:
+            mv_sampler_started = engine_market_volume.start_sampler(_is_cn_open)
+        except Exception:
+            log.error("大盘量能采样器启动失败", exc_info=True)
+        try:
+            etf_sampler_started = engine_etf_flow.start_sampler(_is_cn_open)
+        except Exception:
+            log.error("宽基 ETF 采样器启动失败", exc_info=True)
     try:
         yield
     finally:
+        if etf_sampler_started:
+            engine_etf_flow.stop_sampler()
+        if mv_sampler_started:
+            engine_market_volume.stop_sampler()
         if sampler_started:
             engine_sector_flow.stop_sampler()
         if started:

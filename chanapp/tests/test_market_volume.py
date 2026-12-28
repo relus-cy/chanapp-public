@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import json
+import tempfile
+import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
 
 from chanapp.api import main as api_main
+from chanapp.engine import data as engine_data
 from chanapp.engine import market_volume as mv
 
 
@@ -109,10 +113,15 @@ def _tc_fdays_text(code: str):
 
 class MarketVolumeEngineTests(unittest.TestCase):
     def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._cache_patch = mock.patch.object(engine_data, "CACHE_DIR", self._tmpdir.name)
+        self._cache_patch.start()
         mv._reset_state()
 
     def tearDown(self):
         mv._reset_state()
+        self._cache_patch.stop()
+        self._tmpdir.cleanup()
 
     def test_primary_eastmoney_fetches_all_8_indices_and_caches_snapshot(self):
         calls = {"ulist": 0, "trends": 0, "fflow": 0}
@@ -223,6 +232,162 @@ class MarketVolumeEngineTests(unittest.TestCase):
              mock.patch.object(mv, "_tc_get_text", side_effect=RuntimeError("tc down")):
             with self.assertRaises(RuntimeError):
                 mv.get_market_volume()
+
+    def test_steady_state_advances_1m_from_ulist_without_calling_push2his(self):
+        calls = {"ulist": 0, "trends": 0, "fflow": 0}
+        # 2026-12-10 09:39:00 Asia/Shanghai
+        t0_ts = 1796866740
+        phase = {"step": 0}
+
+        def fake_em_get(url, params):
+            if "ulist" in url:
+                calls["ulist"] += 1
+                if phase["step"] == 0:
+                    return _em_snap_payload(ts=t0_ts)
+                # 1 分钟后 09:40:00，两市各增 45 亿，主力净流入变动
+                payload = _em_snap_payload(ts=t0_ts + 60)
+                for row in payload["data"]["diff"]:
+                    if row["f12"] in ("000001", "399001"):
+                        row["f6"] += 45e8
+                        row["f62"] += 2.5e8
+                    else:
+                        row["f6"] += 10e8
+                return payload
+            if phase["step"] > 0:
+                raise AssertionError(f"稳态盘中不得再调用 push2his/fflow: {url}")
+            if "fflow" in url:
+                calls["fflow"] += 1
+                return _em_fflow_payload(params["secid"])
+            calls["trends"] += 1
+            return _em_trends_payload(params["secid"], int(params["ndays"]))
+
+        base_mono = time.monotonic()
+        with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get), \
+             mock.patch.object(mv.time, "monotonic", return_value=base_mono):
+            first = mv.get_market_volume()
+        self.assertEqual(first["source"], "eastmoney")
+        self.assertEqual(first["minute_idx"], 9)
+        self.assertEqual(calls["trends"], 8)
+
+        # 70 秒后刷新（同时超过 8s 快照 TTL 与 60s 旧分时 TTL）：仅用 ulist 推进新槽位，零 push2his 调用
+        phase["step"] = 1
+        with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get), \
+             mock.patch.object(mv.time, "monotonic", return_value=base_mono + 70.0):
+            nxt = mv.get_market_volume()
+        self.assertEqual(nxt["source"], "eastmoney")
+        self.assertFalse(nxt["degraded"])
+        self.assertEqual(nxt["minute_idx"], 10)
+        self.assertEqual(nxt["current_slot"], "09:40")
+        self.assertEqual(calls["ulist"], 2)
+        self.assertEqual(calls["trends"], 8)
+        self.assertEqual(calls["fflow"], 8)
+        sh = nxt["indices"]["sh000001"]
+        self.assertAlmostEqual(sh["ta"][-1], 45.0, places=2)
+        self.assertAlmostEqual(sum(sh["ta"]), sh["snap_amt"], places=1)
+        self.assertEqual(len(sh["tf"]), 11)
+        self.assertAlmostEqual(sh["tf"][-1], -10.0, places=2)
+
+    def test_incremental_backfill_persists_partial_progress_and_recovers_primary(self):
+        # 模拟上游分时接口限流：第 1 次仅上证成功、深证断连 -> 保守同源回落腾讯，但上证已落盘保留；
+        # 模拟进程重启后第 2 次不再重拉上证，补齐深证后立即切回东财主源
+        trends_calls: list[str] = []
+        allow_sz = {"ok": False}
+
+        def fake_em_get(url, params):
+            if "ulist" in url:
+                return _em_snap_payload(ts=1796866740)
+            if "fflow" in url:
+                raise RuntimeError("fflow blocked")
+            secid = params["secid"]
+            trends_calls.append(secid)
+            if secid == "1.000001" or (secid == "0.399001" and allow_sz["ok"]):
+                return _em_trends_payload(secid, int(params["ndays"]))
+            raise RuntimeError("curl: (56) Connection closed abruptly")
+
+        def fake_tc_get(url, *, encoding="utf-8"):
+            if "qt.gtimg.cn" in url:
+                return _tc_qt_text()
+            return _tc_fdays_text(url.split("code=")[1])
+
+        with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get), \
+             mock.patch.object(mv, "_tc_get_text", side_effect=fake_tc_get):
+            first = mv.get_market_volume()
+
+        self.assertEqual(first["source"], "tencent", "上证+深证未齐前应保守同源回落腾讯备源")
+        self.assertTrue(first["degraded"])
+        cache_path = Path(self._tmpdir.name) / "display" / "market_volume_eastmoney.json"
+        self.assertTrue(cache_path.exists(), "单只成功的上证基线应立即落盘保存")
+
+        # 模拟服务重启，清空内存状态；开放深证后由后台单步回补，不应重复请求已落盘的上证
+        mv._reset_state()
+        trends_calls.clear()
+        allow_sz["ok"] = True
+        with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get), \
+             mock.patch.object(mv, "_tc_get_text", side_effect=fake_tc_get):
+            mv._sampler_step()
+            recovered = mv.get_market_volume()
+
+        self.assertNotIn("1.000001", trends_calls, "已落盘的上证基线与今日序列不应重复请求 push2his")
+        self.assertIn("0.399001", trends_calls)
+        self.assertEqual(recovered["source"], "eastmoney")
+        self.assertFalse(recovered["degraded"])
+        self.assertTrue(recovered["indices"]["sh000001"]["available"])
+        self.assertTrue(recovered["indices"]["sz399001"]["available"])
+
+    def test_day_rollover_promotes_complete_day_to_history_without_push2his(self):
+        # 磁盘中预置昨日（2026-12-25）完整 241 槽自采序列；次日 09:30 开盘时即使 push2his 全挂，
+        # 也应自动滚存昨日为历史基线并用 ulist 09:30 快照直出东财主源
+        full_day = [10.0] * len(mv.SLOTS)
+        seed = {
+            "ts": time.time(),
+            "version": 1,
+            "history_days": {},
+            "today": {
+                "date": "2026-12-25",
+                "amts": {k: list(full_day) for k, _, _, _, _ in mv.INDEX_SPECS},
+                "prices": {k: [3000.0] * len(mv.SLOTS) for k, _, _, _, _ in mv.INDEX_SPECS},
+                "flows": {},
+                "complete": {k: True for k, _, _, _, _ in mv.INDEX_SPECS},
+            },
+        }
+        cache_path = Path(self._tmpdir.name) / "display" / "market_volume_eastmoney.json"
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(seed), encoding="utf-8")
+
+        # 2026-12-28 09:30:05 Asia/Shanghai
+        open_ts = 1798421405
+
+        def fake_em_get(url, params):
+            if "ulist" in url:
+                return _em_snap_payload(ts=open_ts)
+            raise AssertionError(f"滚存基线 + 09:30 开盘自采不应依赖 push2his: {url}")
+
+        with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get):
+            res = mv.get_market_volume()
+
+        self.assertEqual(res["source"], "eastmoney")
+        self.assertFalse(res["degraded"])
+        self.assertEqual(res["trade_date"], "2026-12-28")
+        self.assertEqual(res["hist_days"], ["2026-12-25"])
+        self.assertEqual(res["current_slot"], "09:30")
+        self.assertEqual(res["minute_idx"], 0)
+        self.assertTrue(res["indices"]["csi932000"]["available"])
+
+    def test_em_get_json_refreshes_session_on_error_and_uses_push2his_channel(self):
+        fake_sess = mock.MagicMock()
+        fake_sess.get.side_effect = RuntimeError("curl: (56) Connection closed abruptly")
+        channels: list[str | None] = []
+
+        def fake_throttle(min_interval, *, channel=None):
+            channels.append(channel)
+
+        with mock.patch.object(mv, "_throttle_fn", side_effect=fake_throttle), \
+             mock.patch.object(mv, "_get_em_session", return_value=fake_sess) as mock_sess:
+            with self.assertRaises(RuntimeError):
+                mv._em_get_json(mv._EM_TRENDS_URL, {"secid": "1.000001"})
+
+        self.assertEqual(channels, ["em_push2his"])
+        mock_sess.assert_any_call(refresh=True)
 
 
 class MarketVolumeApiTests(unittest.TestCase):

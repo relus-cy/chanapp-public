@@ -26,6 +26,7 @@ import re
 import statistics
 import threading
 import time
+from typing import Callable
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -42,6 +43,15 @@ _TZ = ZoneInfo("Asia/Shanghai")
 HIST_START_DATE = "2021-08-12"
 SNAPSHOT_TTL_S = 15.0
 TRENDS_TTL_S = 60.0
+PUSH2HIS_THROTTLE_S = 0.6
+HIS_BACKOFF_AFTER_FAILURES = 1
+HIS_BACKOFF_SECONDS = 45.0
+MAX_HIST_DAYS = 5
+TARGET_HIST_DAYS = 4
+MIN_ROLLOVER_SLOTS = 235
+MAX_LIVE_GAP_SLOTS = 2
+_SAMPLER_TICK_S = 15.0
+_DISK_SAVE_INTERVAL_S = 60.0
 DAILY_SYNCED_TTL_S = 6 * 3600.0
 DAILY_PENDING_TTL_S = 900.0
 DAILY_FORCE_MIN_S = 30.0
@@ -159,8 +169,12 @@ _em_session = None
 _em_session_lock = threading.Lock()
 _intraday_lock = threading.Lock()
 _daily_lock = threading.Lock()
+_sampler_lock = threading.Lock()
+_sampler_stop = threading.Event()
+_sampler_thread: threading.Thread | None = None
 
 _primary_backoff = swr.BackoffPolicy(2, 30.0)
+_his_backoff = swr.BackoffPolicy(HIS_BACKOFF_AFTER_FAILURES, HIS_BACKOFF_SECONDS)
 _backup_backoff = swr.BackoffPolicy(2, 30.0)
 
 _intraday_state: dict[str, dict] = {}
@@ -179,6 +193,7 @@ def _reset_state() -> None:
     """测试辅助：清空内存状态与退避计数。"""
     global _last_intraday, _last_intraday_ts, _daily_mem_cache, _daily_last_trigger_ts, _daily_worker_running, _daily_progress_pct
     _primary_backoff.reset()
+    _his_backoff.reset()
     _backup_backoff.reset()
     _intraday_state.clear()
     _last_intraday = None
@@ -220,11 +235,17 @@ def _get_em_session(refresh: bool = False):
 
 
 def _em_get_json(url: str, params: dict, *, throttle_s: float = 0.25) -> dict:
-    if throttle_s > 0:
+    if "push2his." in url or "trends2" in url or "kline" in url:
+        _throttle_fn(max(throttle_s, PUSH2HIS_THROTTLE_S), channel="em_push2his")
+    elif throttle_s > 0:
         _throttle_fn(throttle_s)
-    r = _get_em_session().get(url, params=params, headers=_EM_HEADERS, timeout=12)
-    r.raise_for_status()
-    return r.json()
+    try:
+        r = _get_em_session().get(url, params=params, headers=_EM_HEADERS, timeout=12)
+        r.raise_for_status()
+        return r.json()
+    except Exception:
+        _get_em_session(refresh=True)
+        raise
 
 
 def _http_get_bytes(url: str, *, referer: str, timeout: float = 15.0) -> bytes:
@@ -1126,18 +1147,306 @@ def _analyze_anchor_rvol(
     return cur_rvol, same_ratio, events
 
 
-def _refresh_intraday(source: str, now_mono: float, force: bool = False) -> dict:
+def _ensure_intraday_state(source: str) -> dict:
     st = _intraday_state.setdefault(source, {
         "baseline_day": None,
         "baselines": {},
+        "history_days": {},
         "today_ts": 0.0,
         "today_amts": {},
         "today_prices": {},
+        "today_complete": {},
         "snap_ts": 0.0,
         "snap_date": None,
         "snap_time": None,
         "snaps": {},
+        "disk_loaded": False,
+        "last_save_ts": 0.0,
     })
+    st.setdefault("history_days", {})
+    st.setdefault("today_complete", {})
+    st.setdefault("disk_loaded", False)
+    st.setdefault("last_save_ts", 0.0)
+    return st
+
+
+def _prune_intraday_history(history_days: dict[str, dict[str, list[float]]]) -> None:
+    dates = sorted(history_days.keys())
+    if len(dates) > MAX_HIST_DAYS:
+        for old_d in dates[:-MAX_HIST_DAYS]:
+            history_days.pop(old_d, None)
+
+
+def _rebuild_em_anchor_baselines(st: dict, ref_date: str | None) -> None:
+    history_days: dict[str, dict[str, list[float]]] = st["history_days"]
+    valid_dates = sorted(d for d in history_days if (not ref_date or d < ref_date))
+    baselines = dict(st.get("baselines") or {})
+    for spec in ETF_SPECS:
+        if not spec["anchor"]:
+            continue
+        code = spec["code"]
+        code_days = [d for d in valid_dates if code in history_days[d] and len(history_days[d][code]) == len(SLOTS)]
+        if not code_days:
+            continue
+        use_days = code_days[-TARGET_HIST_DAYS:]
+        baselines[code] = _build_median_baseline({d: history_days[d][code] for d in use_days}, use_days)
+    st["baselines"] = baselines
+
+
+def _load_em_intraday_disk(st: dict) -> None:
+    if st.get("disk_loaded"):
+        return
+    st["disk_loaded"] = True
+    base_file = _cache_dir() / "etf_intraday_base_eastmoney.json"
+    try:
+        raw = json.loads(base_file.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(raw, dict):
+        return
+    raw_hist = raw.get("history_days")
+    if isinstance(raw_hist, dict):
+        for d, day_obj in raw_hist.items():
+            if not isinstance(d, str) or len(d) != 10 or not isinstance(day_obj, dict):
+                continue
+            for code, arr in day_obj.items():
+                if isinstance(arr, list) and len(arr) == len(SLOTS):
+                    vals = [_finite(v) for v in arr]
+                    if all(v is not None for v in vals):
+                        st["history_days"].setdefault(d, {})[code] = [round(max(0.0, v), 3) for v in vals]
+    _prune_intraday_history(st["history_days"])
+
+    raw_today = raw.get("today")
+    if isinstance(raw_today, dict):
+        tdate = raw_today.get("date")
+        if isinstance(tdate, str) and len(tdate) == 10:
+            st["baseline_day"] = tdate
+            amts = raw_today.get("amts") or {}
+            prices = raw_today.get("prices") or {}
+            complete = raw_today.get("complete") or {}
+            if isinstance(amts, dict):
+                for code, arr in amts.items():
+                    if isinstance(arr, list) and 1 <= len(arr) <= len(SLOTS):
+                        vals = [_finite(v) for v in arr]
+                        if all(v is not None for v in vals):
+                            st["today_amts"][code] = [round(max(0.0, v), 3) for v in vals]
+                            p_arr = prices.get(code) if isinstance(prices, dict) else None
+                            if isinstance(p_arr, list) and len(p_arr) == len(vals):
+                                p_vals = [_finite(v) for v in p_arr]
+                                if all(v is not None for v in p_vals):
+                                    st["today_prices"][code] = [round(v, 3) for v in p_vals]
+                            st["today_complete"][code] = bool(complete.get(code, True)) if isinstance(complete, dict) else True
+    elif isinstance(raw.get("day"), str) and isinstance(raw.get("baselines"), dict):
+        # 兼容旧版只存当日 baselines 的落盘格式
+        st["baseline_day"] = raw["day"]
+        st["baselines"] = dict(raw["baselines"])
+
+    _rebuild_em_anchor_baselines(st, st["baseline_day"])
+
+
+def _save_em_intraday_disk(st: dict, *, force: bool = False) -> None:
+    now_m = time.monotonic()
+    if not force and (now_m - st.get("last_save_ts", 0.0)) < _DISK_SAVE_INTERVAL_S:
+        return
+    if not st["history_days"] and not st["baselines"] and not st["today_amts"]:
+        return
+    base_file = _cache_dir() / "etf_intraday_base_eastmoney.json"
+    payload = {
+        "ts": time.time(),
+        "version": 2,
+        "day": st["baseline_day"],
+        "baselines": st["baselines"],
+        "history_days": st["history_days"],
+        "today": {
+            "date": st["baseline_day"],
+            "amts": st["today_amts"],
+            "prices": st["today_prices"],
+            "complete": st["today_complete"],
+        },
+    }
+    try:
+        cache_store.publish_json(base_file, payload)
+        st["last_save_ts"] = now_m
+    except Exception as exc:
+        log.warning("宽基 ETF 盘中基线落盘失败: %s", exc)
+
+
+def _roll_em_intraday_day_if_needed(st: dict, new_date: str | None) -> bool:
+    prev_date = st.get("baseline_day")
+    if not new_date or not prev_date or new_date <= prev_date:
+        return False
+    n_slots = len(SLOTS)
+    for code, arr in list(st["today_amts"].items()):
+        if st["today_complete"].get(code) and len(arr) >= MIN_ROLLOVER_SLOTS:
+            padded = list(arr[:n_slots])
+            if len(padded) < n_slots:
+                padded.extend([0.0] * (n_slots - len(padded)))
+            st["history_days"].setdefault(prev_date, {})[code] = padded
+    _prune_intraday_history(st["history_days"])
+    st["today_amts"].clear()
+    st["today_prices"].clear()
+    st["today_complete"].clear()
+    st["baselines"].clear()
+    st["baseline_day"] = new_date
+    _rebuild_em_anchor_baselines(st, new_date)
+    return True
+
+
+def _merge_em_etf_snapshots_into_today(
+    st: dict,
+    snap_date: str | None,
+    snap_time: str | None,
+    snaps: dict[str, dict],
+) -> bool:
+    """用 35 只批量快照同步推进 9 只旗舰锚点 ETF 的 1m 曲线，盘中免去轮询 push2his。"""
+    if not snap_date or not snaps:
+        return False
+    snap_hm = snap_time[11:16] if snap_time and len(snap_time) >= 16 else None
+    slot_idx = _clamp_slot_idx(snap_hm)
+    if slot_idx is None:
+        return False
+
+    changed = False
+    if _roll_em_intraday_day_if_needed(st, snap_date):
+        changed = True
+    elif st.get("baseline_day") is None:
+        st["baseline_day"] = snap_date
+        _rebuild_em_anchor_baselines(st, snap_date)
+    elif snap_date < st["baseline_day"]:
+        return False
+
+    for spec in ETF_SPECS:
+        if not spec["anchor"]:
+            continue
+        code = spec["code"]
+        snap = snaps.get(code)
+        if not snap:
+            continue
+        amt = snap.get("snap_amt")
+        price = snap.get("price")
+        if amt is None or price is None:
+            continue
+
+        ta = st["today_amts"].get(code)
+        tp = st["today_prices"].get(code)
+        if not ta:
+            if slot_idx == 0:
+                st["today_amts"][code] = [round(max(0.0, amt), 3)]
+                st["today_prices"][code] = [round(price, 3)]
+                st["today_complete"][code] = True
+                changed = True
+            else:
+                st["today_complete"][code] = False
+            continue
+
+        if not st["today_complete"].get(code):
+            continue
+
+        cur_last = len(ta) - 1
+        if not tp or len(tp) < len(ta):
+            tp = [round(price, 3)] * len(ta)
+            st["today_prices"][code] = tp
+
+        if slot_idx <= cur_last:
+            prev_sum = sum(ta[:-1])
+            if amt >= prev_sum:
+                ta[-1] = round(amt - prev_sum, 3)
+            tp[-1] = round(price, 3)
+        else:
+            gap = slot_idx - cur_last
+            if gap <= MAX_LIVE_GAP_SLOTS:
+                prev_sum = sum(ta)
+                delta = max(0.0, amt - prev_sum)
+                if gap == 1:
+                    ta.append(round(delta, 3))
+                else:
+                    per = round(delta / gap, 3)
+                    rem = round(max(0.0, delta - per * (gap - 1)), 3)
+                    ta.extend([per] * (gap - 1))
+                    ta.append(rem)
+                tp.extend([round(price, 3)] * gap)
+                changed = True
+            else:
+                st["today_complete"][code] = False
+    return changed
+
+
+def _em_anchors_needing_backfill(st: dict, *, include_topup: bool = False) -> list[tuple[dict, int]]:
+    ref_date = st.get("baseline_day") or st.get("snap_date")
+    history_days = st["history_days"]
+    urgent: list[tuple[dict, int]] = []
+    topup: list[tuple[dict, int]] = []
+    for spec in ETF_SPECS:
+        if not spec["anchor"]:
+            continue
+        code = spec["code"]
+        hist_count = sum(
+            1 for d, m in history_days.items()
+            if (not ref_date or d < ref_date) and code in m and len(m[code]) == len(SLOTS)
+        )
+        has_base = code in st["baselines"] or hist_count >= 1
+        missing_today = (not st["today_amts"].get(code)) or (not st["today_complete"].get(code))
+        if (not has_base) or missing_today:
+            ndays = 5 if (not has_base or hist_count < TARGET_HIST_DAYS) else 1
+            urgent.append((spec, ndays))
+        elif include_topup and hist_count < TARGET_HIST_DAYS:
+            topup.append((spec, 5))
+    return urgent + topup
+
+
+def _backfill_em_anchors(
+    st: dict,
+    *,
+    max_anchors: int | None = None,
+    include_topup: bool = False,
+) -> int:
+    pending = _em_anchors_needing_backfill(st, include_topup=include_topup)
+    if not pending:
+        return 0
+    succeeded = 0
+    attempted = 0
+    for spec, ndays in pending:
+        if _his_backoff.blocked():
+            break
+        if max_anchors is not None and attempted >= max_anchors:
+            break
+        attempted += 1
+        code = spec["code"]
+        try:
+            day, hdays, amap, pmap = _fetch_em_etf_trends(spec["secid"], ndays)
+        except Exception as exc:
+            _his_backoff.record_failure()
+            log.debug("锚点 ETF 分时回补跳过 code=%s ndays=%s: %s", code, ndays, exc)
+            continue
+        _his_backoff.record_success()
+        if not day:
+            continue
+        if st.get("baseline_day") is None:
+            st["baseline_day"] = day
+        elif day > st["baseline_day"]:
+            _roll_em_intraday_day_if_needed(st, day)
+        for d in hdays:
+            arr = amap.get(d)
+            if arr and len(arr) == len(SLOTS):
+                st["history_days"].setdefault(d, {})[code] = arr
+        _prune_intraday_history(st["history_days"])
+        if hdays:
+            _rebuild_em_anchor_baselines(st, st["baseline_day"])
+            if code not in st["baselines"]:
+                st["baselines"][code] = _build_median_baseline(amap, hdays)
+        if day == st["baseline_day"] and amap.get(day):
+            st["today_amts"][code] = amap[day]
+            st["today_prices"][code] = pmap[day]
+            st["today_complete"][code] = True
+        _save_em_intraday_disk(st, force=True)
+        succeeded += 1
+    return succeeded
+
+
+def _refresh_intraday(source: str, now_mono: float, force: bool = False) -> dict:
+    st = _ensure_intraday_state(source)
+    if source == "eastmoney":
+        _load_em_intraday_disk(st)
 
     if force or not st["snaps"] or (now_mono - st["snap_ts"]) >= SNAPSHOT_TTL_S:
         if source == "eastmoney":
@@ -1148,51 +1457,58 @@ def _refresh_intraday(source: str, now_mono: float, force: bool = False) -> dict
         st["snap_time"] = s_time
         st["snaps"] = snaps
         st["snap_ts"] = now_mono
+        if source == "eastmoney":
+            slot_changed = _merge_em_etf_snapshots_into_today(st, s_date, s_time, snaps)
+            _save_em_intraday_disk(st, force=slot_changed and st.get("last_save_ts", 0.0) == 0.0)
 
-    snap_date = st["snap_date"]
-    # 尝试从磁盘恢复当日基线，避免重启重复拉 5 日分时
-    base_file = _cache_dir() / f"etf_intraday_base_{source}.json"
-    if not st["baselines"] and snap_date:
-        try:
-            disk_b = json.loads(base_file.read_text(encoding="utf-8"))
-            if isinstance(disk_b, dict) and disk_b.get("day") == snap_date and isinstance(disk_b.get("baselines"), dict):
-                st["baselines"] = disk_b["baselines"]
-                st["baseline_day"] = snap_date
-        except Exception:
-            pass
-
-    need_baseline = (not st["baselines"]) or (snap_date and st["baseline_day"] != snap_date)
-    need_today = force or need_baseline or (now_mono - st["today_ts"]) >= TRENDS_TTL_S
-
-    if need_baseline or need_today:
-        trade_day = st["baseline_day"]
-        anchors = [s for s in ETF_SPECS if s["anchor"]]
-        for spec in anchors:
-            try:
-                if source == "eastmoney":
-                    day, hdays, amap, pmap = _fetch_em_etf_trends(spec["secid"], 5 if need_baseline else 1)
-                else:
-                    day, hdays, amap, pmap = _fetch_tc_etf_fdays(spec["code"])
-            except Exception as exc:
-                log.debug("锚点 ETF 分时拉取跳过 code=%s: %s", spec["code"], exc)
-                continue
-            if not day:
-                continue
-            if trade_day is None or day > trade_day:
-                trade_day = day
-            if need_baseline and hdays:
-                st["baselines"][spec["code"]] = _build_median_baseline(amap, hdays)
-            st["today_amts"][spec["code"]] = amap[day]
-            st["today_prices"][spec["code"]] = pmap[day]
-
-        if trade_day:
-            st["baseline_day"] = trade_day
-            if need_baseline and st["baselines"]:
-                try:
-                    cache_store.publish_json(base_file, {"day": trade_day, "baselines": st["baselines"]})
-                except Exception:
-                    pass
+    if source == "eastmoney":
+        if _em_anchors_needing_backfill(st, include_topup=False):
+            if not _sampler_running():
+                _backfill_em_anchors(st, max_anchors=None, include_topup=False)
+            elif not st["baselines"]:
+                _backfill_em_anchors(st, max_anchors=1, include_topup=False)
         st["today_ts"] = now_mono
+    else:
+        snap_date = st["snap_date"]
+        base_file = _cache_dir() / f"etf_intraday_base_{source}.json"
+        if not st["baselines"] and snap_date:
+            try:
+                disk_b = json.loads(base_file.read_text(encoding="utf-8"))
+                if isinstance(disk_b, dict) and disk_b.get("day") == snap_date and isinstance(disk_b.get("baselines"), dict):
+                    st["baselines"] = disk_b["baselines"]
+                    st["baseline_day"] = snap_date
+            except Exception:
+                pass
+
+        need_baseline = (not st["baselines"]) or (snap_date and st["baseline_day"] != snap_date)
+        need_today = force or need_baseline or (now_mono - st["today_ts"]) >= TRENDS_TTL_S
+
+        if need_baseline or need_today:
+            trade_day = st["baseline_day"]
+            anchors = [s for s in ETF_SPECS if s["anchor"]]
+            for spec in anchors:
+                try:
+                    day, hdays, amap, pmap = _fetch_tc_etf_fdays(spec["code"])
+                except Exception as exc:
+                    log.debug("锚点 ETF 分时拉取跳过 code=%s: %s", spec["code"], exc)
+                    continue
+                if not day:
+                    continue
+                if trade_day is None or day > trade_day:
+                    trade_day = day
+                if need_baseline and hdays:
+                    st["baselines"][spec["code"]] = _build_median_baseline(amap, hdays)
+                st["today_amts"][spec["code"]] = amap[day]
+                st["today_prices"][spec["code"]] = pmap[day]
+
+            if trade_day:
+                st["baseline_day"] = trade_day
+                if need_baseline and st["baselines"]:
+                    try:
+                        cache_store.publish_json(base_file, {"ts": time.time(), "day": trade_day, "baselines": st["baselines"]})
+                    except Exception as exc:
+                        log.warning("宽基 ETF 备源基线落盘失败: %s", exc)
+            st["today_ts"] = now_mono
 
     trade_date = st["baseline_day"] or st["snap_date"] or datetime.now(_TZ).strftime("%Y-%m-%d")
     same_day = bool(st["snap_date"] and st["snap_date"] == trade_date)
@@ -1215,20 +1531,46 @@ def _refresh_intraday(source: str, now_mono: float, force: bool = False) -> dict
         tp_raw = st["today_prices"].get(code)
         ma = st["baselines"].get(code)
         snap = st["snaps"].get(code) or {}
-        if not ta_raw or not ma:
+        is_complete = st["today_complete"].get(code, True) if source == "eastmoney" else True
+        if not ta_raw or not ma or not is_complete:
             continue
         ta = list(ta_raw)
         tp = list(tp_raw or [])
-        if same_day:
-            if target_idx is not None and target_idx >= len(ta):
-                lp = tp[-1] if tp else (snap.get("price") or 0.0)
-                while len(ta) <= target_idx:
-                    ta.append(0.0)
-                    tp.append(lp)
-            if snap.get("snap_amt") is not None and ta:
-                prev_s = sum(ta[:-1])
-                if snap["snap_amt"] >= prev_s:
-                    ta[-1] = round(snap["snap_amt"] - prev_s, 3)
+        stale_gap = False
+        if same_day and target_idx is not None:
+            gap = target_idx - (len(ta) - 1)
+            if gap > MAX_LIVE_GAP_SLOTS:
+                # 存在未回补的多分钟缺口时，绝不补零并将累计差额堆入末根制造假脉冲
+                stale_gap = True
+            else:
+                if gap >= 1:
+                    lp = tp[-1] if tp else (snap.get("price") or 0.0)
+                    prev_s = sum(ta)
+                    snap_amt = snap.get("snap_amt")
+                    if snap_amt is not None and snap_amt >= prev_s:
+                        delta = snap_amt - prev_s
+                        if gap == 1:
+                            ta.append(round(delta, 3))
+                        else:
+                            per = round(delta / gap, 3)
+                            rem = round(max(0.0, delta - per * (gap - 1)), 3)
+                            ta.extend([per] * (gap - 1))
+                            ta.append(rem)
+                    else:
+                        ta.extend([0.0] * gap)
+                    tp.extend([lp] * gap)
+                elif snap.get("snap_amt") is not None and ta:
+                    prev_s = sum(ta[:-1])
+                    if snap["snap_amt"] >= prev_s:
+                        ta[-1] = round(snap["snap_amt"] - prev_s, 3)
+                if snap.get("price") is not None and tp:
+                    tp[-1] = round(snap["price"], 3)
+        elif same_day and snap.get("snap_amt") is not None and ta:
+            prev_s = sum(ta[:-1])
+            if snap["snap_amt"] >= prev_s:
+                ta[-1] = round(snap["snap_amt"] - prev_s, 3)
+        if stale_gap:
+            continue
         rv, sr, evs = _analyze_anchor_rvol(spec, ta, tp, ma, snap, trade_date)
         rvols[code] = rv
         same_ratios[code] = sr
@@ -1255,6 +1597,64 @@ def _refresh_intraday(source: str, now_mono: float, force: bool = False) -> dict
         "pool_same_ratio_all35": round(anchor_cur_sum / anchor_med_sum, 2) if anchor_med_sum > 0.1 else None,
         "surges": all_surges,
     }
+
+
+def _sampler_step() -> None:
+    """盘中后台采样单步：用 35 只批量快照持续推进 9 只锚点 1m 曲线，并低频逐只回补缺失基线。"""
+    with _intraday_lock:
+        now_mono = time.monotonic()
+        st = _ensure_intraday_state("eastmoney")
+        _load_em_intraday_disk(st)
+        if not st["snaps"] or (now_mono - st["snap_ts"]) >= (_SAMPLER_TICK_S - 1.0):
+            try:
+                s_date, s_time, snaps = _fetch_em_etf_snapshots()
+                st["snap_date"] = s_date
+                st["snap_time"] = s_time
+                st["snaps"] = snaps
+                st["snap_ts"] = now_mono
+                _merge_em_etf_snapshots_into_today(st, s_date, s_time, snaps)
+                _save_em_intraday_disk(st)
+            except Exception as exc:
+                log.debug("宽基 ETF 后台快照采样失败: %s", exc)
+        if not _his_backoff.blocked():
+            _backfill_em_anchors(st, max_anchors=1, include_topup=True)
+
+
+def _sampler_running() -> bool:
+    t = _sampler_thread
+    return t is not None and t.is_alive()
+
+
+def start_sampler(is_cn_open_fn: Callable[[], bool]) -> bool:
+    """在真实模式且采集器启用时启动宽基 ETF 盘中自采与低频基线回补线程（demo 模式不得调用）。"""
+    global _sampler_thread
+    with _sampler_lock:
+        if _sampler_thread is not None and _sampler_thread.is_alive():
+            return False
+        _sampler_stop.clear()
+
+        def _loop() -> None:
+            while not _sampler_stop.is_set():
+                try:
+                    if is_cn_open_fn():
+                        _sampler_step()
+                except Exception:
+                    log.warning("宽基 ETF 后台采样异常", exc_info=True)
+                _sampler_stop.wait(_SAMPLER_TICK_S)
+
+        _sampler_thread = threading.Thread(target=_loop, name="etf-flow-sampler", daemon=True)
+        _sampler_thread.start()
+        return True
+
+
+def stop_sampler() -> None:
+    global _sampler_thread
+    with _sampler_lock:
+        _sampler_stop.set()
+        t = _sampler_thread
+        _sampler_thread = None
+    if t is not None and t.is_alive():
+        t.join(timeout=2.0)
 
 
 def _get_intraday(*, force: bool = False) -> dict:

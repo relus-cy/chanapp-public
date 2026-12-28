@@ -1,12 +1,15 @@
 """A 股大盘与核心宽基实时量能观测（显示层，不经 K 线事实库）。
 
-主源：东方财富（批量快照 ulist.np/get + 5 日 / 当日 1 分钟分时 trends2/get，curl_cffi 浏览器指纹）；
+主源：东方财富（批量快照 ulist.np/get 盘中自采 1 分钟序列 + 磁盘滚存近 4 日历史基线；
+     仅在冷启动无历史或出现多分钟缺口时，按单只指数低频向 push2his trends2/get 与 fflow/kline/get 增量补齐）；
 备源：腾讯行情（批量快照 qt.gtimg.cn + 5 日 1 分钟分时 web.ifzq.gtimg.cn/appstock/app/day/query）。
 
 设计约束：
 - 严格「同源比同源」：主源与备源各自维护独立的历史基线缓存，切源时整套切换，绝不混用东财今日与腾讯昨日；
+  冷启动阶段在东财上证与深证尚未补齐有效历史基线与当日连续分时前，自动回落腾讯备源；
 - 中证2000（2.932000）仅东财支持，切到腾讯备源时该项标记 available=False，不影响其余指数；
-- 服务端统一缓存（快照 TTL 8 秒、当日分钟序列 TTL 60 秒、近 4 日历史基线按交易日复用），多标签页不放大上游请求；
+- 服务端统一缓存（快照 TTL 8 秒、盘中 1 分钟曲线由 ulist 快照实时推进并持久化落盘，次日自动滚存历史基线），
+  前台读路径绝不因 push2his 限流而阻塞，多标签页不放大上游请求；
 - 全部金额统一为「亿元」，不依赖 engine/kline/ 模块（由 test_architecture_guards.py 守护）。
 """
 from __future__ import annotations
@@ -20,9 +23,11 @@ import threading
 import time
 import urllib.request
 from datetime import datetime
+from pathlib import Path
+from typing import Callable
 from zoneinfo import ZoneInfo
 
-from . import swr
+from . import cache_store, swr
 from .feeds.throttle import throttle as _throttle_fn
 
 log = logging.getLogger(__name__)
@@ -32,9 +37,18 @@ _TZ = ZoneInfo("Asia/Shanghai")
 SNAPSHOT_TTL_S = 8.0
 TRENDS_TTL_S = 60.0
 PRIMARY_THROTTLE_S = 0.25
+PUSH2HIS_THROTTLE_S = 0.6
 BACKUP_THROTTLE_S = 0.25
 BACKOFF_AFTER_FAILURES = 2
 BACKOFF_SECONDS = 30.0
+HIS_BACKOFF_AFTER_FAILURES = 1
+HIS_BACKOFF_SECONDS = 45.0
+MAX_HIST_DAYS = 5
+TARGET_HIST_DAYS = 4
+MIN_ROLLOVER_SLOTS = 235
+MAX_LIVE_GAP_SLOTS = 2
+_SAMPLER_TICK_S = 15.0
+_DISK_SAVE_INTERVAL_S = 60.0
 
 _EM_HEADERS = {
     "Accept": "*/*",
@@ -70,11 +84,15 @@ _TC_ROW_RE = re.compile(r'v_((?:sh|sz)\d{6})="([^"\r\n]*)";')
 _em_session = None
 _em_session_lock = threading.Lock()
 _refresh_lock = threading.Lock()
+_sampler_lock = threading.Lock()
+_sampler_stop = threading.Event()
+_sampler_thread: threading.Thread | None = None
 
 _primary_backoff = swr.BackoffPolicy(BACKOFF_AFTER_FAILURES, BACKOFF_SECONDS)
+_his_backoff = swr.BackoffPolicy(HIS_BACKOFF_AFTER_FAILURES, HIS_BACKOFF_SECONDS)
 _backup_backoff = swr.BackoffPolicy(BACKOFF_AFTER_FAILURES, BACKOFF_SECONDS)
 
-# 每个来源独立缓存：{baseline_day, hist_days, baselines, today_ts, today_data, snap_ts, snap_data}
+# 每个来源独立缓存：{baseline_day, hist_days, baselines, today_ts, today_amts, ...}
 _source_state: dict[str, dict] = {}
 _last_payload: dict | None = None
 _last_payload_ts: float = 0.0
@@ -84,10 +102,18 @@ def _reset_state() -> None:
     """测试辅助：清空内存缓存与退避状态。"""
     global _last_payload, _last_payload_ts
     _primary_backoff.reset()
+    _his_backoff.reset()
     _backup_backoff.reset()
     _source_state.clear()
     _last_payload = None
     _last_payload_ts = 0.0
+
+
+def _cache_file() -> Path:
+    from . import data as engine_data
+    d = Path(engine_data.CACHE_DIR) / "display"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / "market_volume_eastmoney.json"
 
 
 def _finite(v) -> float | None:
@@ -113,10 +139,17 @@ def _get_em_session(refresh: bool = False):
 
 
 def _em_get_json(url: str, params: dict) -> dict:
-    _throttle_fn(PRIMARY_THROTTLE_S)
-    r = _get_em_session().get(url, params=params, headers=_EM_HEADERS, timeout=10)
-    r.raise_for_status()
-    return r.json()
+    if "push2his." in url or "trends2" in url or "fflow" in url:
+        _throttle_fn(PUSH2HIS_THROTTLE_S, channel="em_push2his")
+    else:
+        _throttle_fn(PRIMARY_THROTTLE_S)
+    try:
+        r = _get_em_session().get(url, params=params, headers=_EM_HEADERS, timeout=10)
+        r.raise_for_status()
+        return r.json()
+    except Exception:
+        _get_em_session(refresh=True)
+        raise
 
 
 def _tc_get_text(url: str, *, encoding: str = "utf-8") -> str:
@@ -471,21 +504,344 @@ def _patch_flow_tip(today_flows: list[float] | None, snap: dict, target_idx: int
     return tf
 
 
-def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
+def _ensure_source_state(source: str) -> dict:
     st = _source_state.setdefault(source, {
         "baseline_day": None,
         "hist_days": [],
         "baselines": {},
+        "history_days": {},
         "today_ts": 0.0,
         "today_amts": {},
         "today_prices": {},
         "today_flows": {},
+        "today_complete": {},
         "snap_ts": 0.0,
         "snap_date": None,
         "snap_time": None,
         "snaps": {},
+        "disk_loaded": False,
+        "last_save_ts": 0.0,
     })
+    st.setdefault("history_days", {})
     st.setdefault("today_flows", {})
+    st.setdefault("today_complete", {})
+    st.setdefault("disk_loaded", False)
+    st.setdefault("last_save_ts", 0.0)
+    return st
+
+
+def _rebuild_em_baselines(st: dict, ref_date: str | None) -> None:
+    """从 history_days（严格早于 ref_date）重建各指数最近 4 个交易日的历史基线。"""
+    history_days: dict[str, dict[str, list[float]]] = st["history_days"]
+    valid_dates = sorted(d for d in history_days if (not ref_date or d < ref_date))
+    baselines: dict[str, dict] = {}
+    best_hist_days: list[str] = []
+    for key, _, _, _, _ in INDEX_SPECS:
+        key_days = [d for d in valid_dates if key in history_days[d] and len(history_days[d][key]) == len(SLOTS)]
+        if not key_days:
+            continue
+        use_days = key_days[-TARGET_HIST_DAYS:]
+        day_maps = {d: history_days[d][key] for d in use_days}
+        baselines[key] = _build_baseline_from_days(day_maps, use_days)
+        if len(use_days) > len(best_hist_days) or (len(use_days) == len(best_hist_days) and use_days > best_hist_days):
+            best_hist_days = use_days
+    st["baselines"] = baselines
+    st["hist_days"] = best_hist_days
+
+
+def _prune_history_days(history_days: dict[str, dict[str, list[float]]]) -> None:
+    dates = sorted(history_days.keys())
+    if len(dates) > MAX_HIST_DAYS:
+        for old_d in dates[:-MAX_HIST_DAYS]:
+            history_days.pop(old_d, None)
+
+
+def _load_em_disk_state(st: dict) -> None:
+    if st.get("disk_loaded"):
+        return
+    st["disk_loaded"] = True
+    try:
+        raw = json.loads(_cache_file().read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(raw, dict):
+        return
+    raw_hist = raw.get("history_days")
+    if isinstance(raw_hist, dict):
+        for d, day_obj in raw_hist.items():
+            if not isinstance(d, str) or len(d) != 10 or not isinstance(day_obj, dict):
+                continue
+            for key, arr in day_obj.items():
+                if isinstance(arr, list) and len(arr) == len(SLOTS):
+                    vals = [_finite(v) for v in arr]
+                    if all(v is not None for v in vals):
+                        st["history_days"].setdefault(d, {})[key] = [round(max(0.0, v), 2) for v in vals]
+    _prune_history_days(st["history_days"])
+
+    raw_today = raw.get("today")
+    if isinstance(raw_today, dict):
+        tdate = raw_today.get("date")
+        if isinstance(tdate, str) and len(tdate) == 10:
+            st["baseline_day"] = tdate
+            amts = raw_today.get("amts") or {}
+            prices = raw_today.get("prices") or {}
+            flows = raw_today.get("flows") or {}
+            complete = raw_today.get("complete") or {}
+            if isinstance(amts, dict):
+                for key, arr in amts.items():
+                    if isinstance(arr, list) and 1 <= len(arr) <= len(SLOTS):
+                        vals = [_finite(v) for v in arr]
+                        if all(v is not None for v in vals):
+                            st["today_amts"][key] = [round(max(0.0, v), 2) for v in vals]
+                            p_arr = prices.get(key) if isinstance(prices, dict) else None
+                            if isinstance(p_arr, list) and len(p_arr) == len(vals):
+                                p_vals = [_finite(v) for v in p_arr]
+                                if all(v is not None for v in p_vals):
+                                    st["today_prices"][key] = [round(v, 2) for v in p_vals]
+                            f_arr = flows.get(key) if isinstance(flows, dict) else None
+                            if isinstance(f_arr, list) and 1 <= len(f_arr) <= len(SLOTS):
+                                f_vals = [_finite(v) for v in f_arr]
+                                if all(v is not None for v in f_vals):
+                                    st["today_flows"][key] = [round(v, 2) for v in f_vals]
+                            st["today_complete"][key] = bool(complete.get(key, True)) if isinstance(complete, dict) else True
+    _rebuild_em_baselines(st, st["baseline_day"])
+
+
+def _save_em_disk_state(st: dict, *, force: bool = False) -> None:
+    now_m = time.monotonic()
+    if not force and (now_m - st.get("last_save_ts", 0.0)) < _DISK_SAVE_INTERVAL_S:
+        return
+    if not st["history_days"] and not st["today_amts"]:
+        return
+    payload = {
+        "ts": time.time(),
+        "version": 1,
+        "history_days": st["history_days"],
+        "today": {
+            "date": st["baseline_day"],
+            "amts": st["today_amts"],
+            "prices": st["today_prices"],
+            "flows": st["today_flows"],
+            "complete": st["today_complete"],
+        },
+    }
+    try:
+        cache_store.publish_json(_cache_file(), payload)
+        st["last_save_ts"] = now_m
+    except Exception as exc:
+        log.warning("大盘量能东财缓存落盘失败: %s", exc)
+
+
+def _roll_em_day_if_needed(st: dict, new_date: str | None) -> bool:
+    """交易日切换时将前一日完整的自采 1m 序列自动滚存为历史基线日。"""
+    prev_date = st.get("baseline_day")
+    if not new_date or not prev_date or new_date <= prev_date:
+        return False
+    n_slots = len(SLOTS)
+    for key, arr in list(st["today_amts"].items()):
+        if st["today_complete"].get(key) and len(arr) >= MIN_ROLLOVER_SLOTS:
+            padded = list(arr[:n_slots])
+            if len(padded) < n_slots:
+                padded.extend([0.0] * (n_slots - len(padded)))
+            st["history_days"].setdefault(prev_date, {})[key] = padded
+    _prune_history_days(st["history_days"])
+    st["today_amts"].clear()
+    st["today_prices"].clear()
+    st["today_flows"].clear()
+    st["today_complete"].clear()
+    st["baseline_day"] = new_date
+    _rebuild_em_baselines(st, new_date)
+    return True
+
+
+def _merge_em_snapshots_into_today(
+    st: dict,
+    snap_date: str | None,
+    snap_time: str | None,
+    snaps: dict[str, dict],
+) -> bool:
+    """用最新批量快照推进东财当日 1 分钟成交额/价格/资金流曲线（免去每分钟轮询 push2his）。"""
+    if not snap_date or not snaps:
+        return False
+    snap_hm = snap_time[11:16] if snap_time and len(snap_time) >= 16 else None
+    slot_idx = _clamp_slot_idx(snap_hm)
+    if slot_idx is None:
+        # 09:30 前盘前阶段：保留上一个完整交易日数据，不提前清空当日序列
+        return False
+
+    changed = False
+    if _roll_em_day_if_needed(st, snap_date):
+        changed = True
+    elif st.get("baseline_day") is None:
+        st["baseline_day"] = snap_date
+        _rebuild_em_baselines(st, snap_date)
+    elif snap_date < st["baseline_day"]:
+        return False
+
+    for key, snap in snaps.items():
+        if not snap.get("available"):
+            continue
+        amt = snap.get("snap_amt")
+        price = snap.get("price")
+        net = snap.get("net_inflow")
+        if amt is None or price is None:
+            continue
+
+        ta = st["today_amts"].get(key)
+        tp = st["today_prices"].get(key)
+        tf = st["today_flows"].get(key)
+
+        if not ta:
+            if slot_idx == 0:
+                st["today_amts"][key] = [round(max(0.0, amt), 2)]
+                st["today_prices"][key] = [round(price, 2)]
+                if net is not None:
+                    st["today_flows"][key] = [round(net, 2)]
+                st["today_complete"][key] = True
+                changed = True
+            else:
+                # 盘中冷启动：等待 trends2 回补 09:30..slot_idx，避免将半日总额全塞进首槽
+                st["today_complete"][key] = False
+            continue
+
+        if not st["today_complete"].get(key):
+            continue
+
+        cur_last = len(ta) - 1
+        if not tp or len(tp) < len(ta):
+            tp = [round(price, 2)] * len(ta)
+            st["today_prices"][key] = tp
+
+        if slot_idx <= cur_last:
+            prev_sum = sum(ta[:-1])
+            if amt >= prev_sum:
+                ta[-1] = round(amt - prev_sum, 2)
+            tp[-1] = round(price, 2)
+            if tf and net is not None:
+                tf[-1] = round(net, 2)
+        else:
+            gap = slot_idx - cur_last
+            if gap <= MAX_LIVE_GAP_SLOTS:
+                prev_sum = sum(ta)
+                delta = max(0.0, amt - prev_sum)
+                if gap == 1:
+                    ta.append(round(delta, 2))
+                else:
+                    per = round(delta / gap, 2)
+                    rem = round(max(0.0, delta - per * (gap - 1)), 2)
+                    ta.extend([per] * (gap - 1))
+                    ta.append(rem)
+                tp.extend([round(price, 2)] * gap)
+                if tf:
+                    carry = tf[-1]
+                    for _ in range(gap - 1):
+                        tf.append(carry)
+                    tf.append(round(net, 2) if net is not None else carry)
+                changed = True
+            else:
+                # 缺槽超过 2 分钟：标记不完整，交由后台 trends2 回补，绝不把多分钟差额堆进单槽制造假放量
+                st["today_complete"][key] = False
+    return changed
+
+
+def _em_primary_ready(st: dict) -> bool:
+    for key in ("sh000001", "sz399001"):
+        base = st["baselines"].get(key)
+        if not base or not st["today_amts"].get(key) or not st["today_complete"].get(key):
+            return False
+    return True
+
+
+def _em_keys_needing_backfill(st: dict, *, include_topup: bool = False) -> list[tuple[str, str, int, bool]]:
+    """返回仍需从 push2his 增量补齐的指数列表，始终优先上证与深证。"""
+    ref_date = st.get("baseline_day") or st.get("snap_date")
+    history_days = st["history_days"]
+    urgent: list[tuple[str, str, int, bool]] = []
+    topup: list[tuple[str, str, int, bool]] = []
+    for key, secid, _, _, _ in INDEX_SPECS:
+        hist_count = sum(
+            1 for d, m in history_days.items()
+            if (not ref_date or d < ref_date) and key in m and len(m[key]) == len(SLOTS)
+        )
+        missing_base = hist_count < 1
+        missing_today = (not st["today_amts"].get(key)) or (not st["today_complete"].get(key))
+        need_fflow = (not st["today_flows"].get(key)) and (missing_base or missing_today)
+        if missing_base or missing_today:
+            ndays = 5 if hist_count < TARGET_HIST_DAYS else 1
+            urgent.append((key, secid, ndays, need_fflow))
+        elif include_topup and hist_count < TARGET_HIST_DAYS:
+            topup.append((key, secid, 5, False))
+    return urgent + topup
+
+
+def _backfill_em_indices(
+    st: dict,
+    *,
+    max_indices: int | None = None,
+    include_topup: bool = False,
+) -> int:
+    """按单只指数增量回补东财基线/缺口，每成功 1 只立即落盘，避免 1 只失败丢弃全量成果。"""
+    pending = _em_keys_needing_backfill(st, include_topup=include_topup)
+    if not pending:
+        return 0
+    succeeded = 0
+    attempted = 0
+    for key, secid, ndays, need_fflow in pending:
+        if _his_backoff.blocked():
+            break
+        if max_indices is not None and attempted >= max_indices:
+            break
+        attempted += 1
+        try:
+            day, hdays, amap, pmap = _fetch_em_trends_for(secid, ndays)
+        except Exception as exc:
+            _his_backoff.record_failure()
+            log.warning("大盘量能东财分时回补失败 key=%s ndays=%s: %s", key, ndays, exc)
+            continue
+        _his_backoff.record_success()
+        if not day:
+            continue
+        if st.get("baseline_day") is None:
+            st["baseline_day"] = day
+        elif day > st["baseline_day"]:
+            _roll_em_day_if_needed(st, day)
+        for d in hdays:
+            arr = amap.get(d)
+            if arr and len(arr) == len(SLOTS):
+                st["history_days"].setdefault(d, {})[key] = arr
+        _prune_history_days(st["history_days"])
+        _rebuild_em_baselines(st, st["baseline_day"])
+
+        if day == st["baseline_day"] and amap.get(day):
+            st["today_amts"][key] = amap[day]
+            st["today_prices"][key] = pmap[day]
+            st["today_complete"][key] = True
+            snap = st["snaps"].get(key)
+            if snap and snap.get("available") and st.get("snap_date") == day:
+                snap_hm = st["snap_time"][11:16] if st["snap_time"] and len(st["snap_time"]) >= 16 else None
+                target_idx = _clamp_slot_idx(snap_hm)
+                if target_idx is not None and target_idx - (len(st["today_amts"][key]) - 1) <= MAX_LIVE_GAP_SLOTS:
+                    ta, tp = _patch_live_tip(st["today_amts"][key], st["today_prices"][key], snap, target_idx)
+                    st["today_amts"][key] = ta
+                    st["today_prices"][key] = tp
+
+        if need_fflow and day == st["baseline_day"]:
+            try:
+                f_day, f_series = _fetch_em_fflow_for(secid)
+                if f_day == day and f_series:
+                    st["today_flows"][key] = f_series
+            except Exception as exc:
+                log.debug("指数分钟资金流拉取跳过 key=%s: %s", key, exc)
+
+        _save_em_disk_state(st, force=True)
+        succeeded += 1
+    return succeeded
+
+
+def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
+    st = _ensure_source_state(source)
+    if source == "eastmoney":
+        _load_em_disk_state(st)
 
     # 1) 快照：8 秒 TTL（批量 1 次请求）
     if force or not st["snaps"] or (now_mono - st["snap_ts"]) >= SNAPSHOT_TTL_S:
@@ -497,49 +853,47 @@ def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
         st["snap_time"] = snap_time
         st["snaps"] = snaps
         st["snap_ts"] = now_mono
+        if source == "eastmoney":
+            slot_changed = _merge_em_snapshots_into_today(st, snap_date, snap_time, snaps)
+            _save_em_disk_state(st, force=slot_changed and st.get("last_save_ts", 0.0) == 0.0)
 
-    snap_date = st["snap_date"]
-    need_baseline = (not st["baselines"]) or (snap_date and st["baseline_day"] != snap_date)
-    need_today = force or need_baseline or (now_mono - st["today_ts"]) >= TRENDS_TTL_S
-
-    # 2) 分钟分时与历史基线：基线每日只拉 1 次，当日分钟每 60 秒更新 1 次
-    if need_baseline or need_today:
-        trade_day = st["baseline_day"]
-        hist_days = list(st["hist_days"])
-        for key, secid, tc_code, _, _ in INDEX_SPECS:
-            if source == "tencent" and not tc_code:
-                continue
-            if source == "eastmoney":
-                ndays = 5 if need_baseline else 1
-                day, hdays, amap, pmap = _fetch_em_trends_for(secid, ndays)
-            else:
-                day, hdays, amap, pmap = _fetch_tc_fdays_for(tc_code)
-            if not day:
-                continue
-            if trade_day is None or day > trade_day:
-                trade_day = day
-            if need_baseline:
-                if hdays and len(hdays) >= len(hist_days):
-                    hist_days = hdays
-                st["baselines"][key] = _build_baseline_from_days(amap, hdays)
-            st["today_amts"][key] = amap[day]
-            st["today_prices"][key] = pmap[day]
-            if source == "eastmoney":
-                try:
-                    f_day, f_series = _fetch_em_fflow_for(secid)
-                    if f_day == day and f_series:
-                        st["today_flows"][key] = f_series
-                    elif need_baseline:
-                        st["today_flows"].pop(key, None)
-                except Exception as exc:
-                    log.debug("指数分钟资金流拉取跳过 key=%s: %s", key, exc)
-                    if need_baseline:
-                        st["today_flows"].pop(key, None)
-        if not st["today_amts"].get("sh000001") or not st["today_amts"].get("sz399001"):
-            raise RuntimeError(f"{source} 缺少上证或深证分时序列")
-        st["baseline_day"] = trade_day or snap_date
-        st["hist_days"] = hist_days
+    if source == "eastmoney":
+        # 2) 仅在缺失基线或存在多分钟缺口时增量补齐；稳态盘中由 ulist 快照自采，零 push2his 请求；
+        #    后台采样器运行且两市已就绪时，次级宽基补齐完全交给后台，绝不阻塞前台 8s 刷新
+        if _em_keys_needing_backfill(st, include_topup=False):
+            if not _sampler_running():
+                _backfill_em_indices(st, max_indices=None, include_topup=False)
+            elif not _em_primary_ready(st):
+                _backfill_em_indices(st, max_indices=2, include_topup=False)
+        if not _em_primary_ready(st):
+            raise RuntimeError("eastmoney 缺少上证或深证分时序列")
         st["today_ts"] = now_mono
+    else:
+        snap_date = st["snap_date"]
+        need_baseline = (not st["baselines"]) or (snap_date and st["baseline_day"] != snap_date)
+        need_today = force or need_baseline or (now_mono - st["today_ts"]) >= TRENDS_TTL_S
+        if need_baseline or need_today:
+            trade_day = st["baseline_day"]
+            hist_days = list(st["hist_days"])
+            for key, secid, tc_code, _, _ in INDEX_SPECS:
+                if not tc_code:
+                    continue
+                day, hdays, amap, pmap = _fetch_tc_fdays_for(tc_code)
+                if not day:
+                    continue
+                if trade_day is None or day > trade_day:
+                    trade_day = day
+                if need_baseline:
+                    if hdays and len(hdays) >= len(hist_days):
+                        hist_days = hdays
+                    st["baselines"][key] = _build_baseline_from_days(amap, hdays)
+                st["today_amts"][key] = amap[day]
+                st["today_prices"][key] = pmap[day]
+            if not st["today_amts"].get("sh000001") or not st["today_amts"].get("sz399001"):
+                raise RuntimeError(f"{source} 缺少上证或深证分时序列")
+            st["baseline_day"] = trade_day or snap_date
+            st["hist_days"] = hist_days
+            st["today_ts"] = now_mono
 
     trade_date = st["baseline_day"] or st["snap_date"] or datetime.now(_TZ).strftime("%Y-%m-%d")
     snap_hm = st["snap_time"][11:16] if st["snap_time"] and len(st["snap_time"]) >= 16 else None
@@ -554,7 +908,8 @@ def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
         ta_raw = st["today_amts"].get(key)
         tp_raw = st["today_prices"].get(key)
         tf_raw = st["today_flows"].get(key) if source == "eastmoney" else None
-        if not snap or not snap.get("available") or not base or not ta_raw:
+        is_complete = st["today_complete"].get(key, True) if source == "eastmoney" else True
+        if not snap or not snap.get("available") or not base or not ta_raw or not is_complete:
             indices_out[key] = {
                 "name": name,
                 "secid": secid,
@@ -621,6 +976,70 @@ def _refresh_source(source: str, now_mono: float, force: bool = False) -> dict:
         "hist_days": list(st["hist_days"]),
         "indices": indices_out,
     }
+
+
+def _sampler_step() -> None:
+    """盘中后台采样单步：持续用 ulist 累积东财 1m 曲线，并低频逐只回补缺失基线/缺口。"""
+    global _last_payload_ts
+    with _refresh_lock:
+        now_mono = time.monotonic()
+        st = _ensure_source_state("eastmoney")
+        _load_em_disk_state(st)
+        if not st["snaps"] or (now_mono - st["snap_ts"]) >= (_SAMPLER_TICK_S - 1.0):
+            try:
+                snap_date, snap_time, snaps = _fetch_em_snapshots()
+                st["snap_date"] = snap_date
+                st["snap_time"] = snap_time
+                st["snaps"] = snaps
+                st["snap_ts"] = now_mono
+                _merge_em_snapshots_into_today(st, snap_date, snap_time, snaps)
+                _save_em_disk_state(st)
+            except Exception as exc:
+                log.debug("大盘量能后台快照采样失败: %s", exc)
+        if not _his_backoff.blocked():
+            filled = _backfill_em_indices(st, max_indices=1, include_topup=True)
+            if filled > 0 and _em_primary_ready(st):
+                # 东财基线一旦就绪，立即清除退避与旧备源缓存，让下次前台轮询立刻切回东财主源
+                _primary_backoff.reset()
+                if _last_payload is not None and _last_payload.get("source") != "eastmoney":
+                    _last_payload_ts = 0.0
+
+
+def _sampler_running() -> bool:
+    t = _sampler_thread
+    return t is not None and t.is_alive()
+
+
+def start_sampler(is_cn_open_fn: Callable[[], bool]) -> bool:
+    """在真实模式且采集器启用时启动大盘量能盘中自采与低频基线回补线程（demo 模式不得调用）。"""
+    global _sampler_thread
+    with _sampler_lock:
+        if _sampler_thread is not None and _sampler_thread.is_alive():
+            return False
+        _sampler_stop.clear()
+
+        def _loop() -> None:
+            while not _sampler_stop.is_set():
+                try:
+                    if is_cn_open_fn():
+                        _sampler_step()
+                except Exception:
+                    log.warning("大盘量能后台采样异常", exc_info=True)
+                _sampler_stop.wait(_SAMPLER_TICK_S)
+
+        _sampler_thread = threading.Thread(target=_loop, name="market-volume-sampler", daemon=True)
+        _sampler_thread.start()
+        return True
+
+
+def stop_sampler() -> None:
+    global _sampler_thread
+    with _sampler_lock:
+        _sampler_stop.set()
+        t = _sampler_thread
+        _sampler_thread = None
+    if t is not None and t.is_alive():
+        t.join(timeout=2.0)
 
 
 def get_market_volume(*, force: bool = False) -> dict:

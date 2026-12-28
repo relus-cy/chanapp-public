@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import io
+import json
+from pathlib import Path
 import tempfile
+import time
 import unittest
 import zipfile
 from unittest import mock
@@ -175,6 +178,97 @@ class EtfFlowCoreTests(unittest.TestCase):
                         f"510300 巨量脉冲应生成 ETF 护盘异动事件，实际: {surges}")
         hs300_grp = next(g for g in payload["groups"] if g["id"] == "hs300")
         self.assertGreater(hs300_grp["max_rvol"], 4.0)
+
+    def test_intraday_baseline_persists_with_ts_and_advances_via_ulist_without_push2his(self):
+        with tempfile.TemporaryDirectory() as tmpdir, \
+             mock.patch.object(engine_data, "CACHE_DIR", tmpdir):
+            phase = {"step": 0}
+            trends_calls = {"n": 0}
+
+            def fake_em_ulist():
+                out = {}
+                for s in ef.ETF_SPECS:
+                    amt = (16.0 if phase["step"] == 0 else 17.5) if s["code"] == "sh510300" else 5.0
+                    out[s["code"]] = {
+                        "price": 4.02 if phase["step"] == 0 else 4.03,
+                        "pc": 4.00,
+                        "pct": 0.5,
+                        "snap_amt": amt,
+                        "net_inflow": 2.0,
+                        "net_inflow_pct": 10.0,
+                        "outer_ratio": 55.0,
+                    }
+                ts_str = "2026-12-24 09:44:10" if phase["step"] == 0 else "2026-12-24 09:45:10"
+                return "2026-12-24", ts_str, out
+
+            def fake_em_trends(secid: str, ndays: int):
+                if phase["step"] > 0:
+                    raise AssertionError("稳态盘中不应再调用锚点 ETF push2his")
+                trends_calls["n"] += 1
+                n_slots = len(ef.SLOTS)
+                hist = {"2026-12-22": [1.0] * n_slots, "2026-12-23": [1.0] * n_slots}
+                p_hist = {"2026-12-22": [4.0] * n_slots, "2026-12-23": [4.0] * n_slots}
+                hist["2026-12-24"] = [1.0] * 15
+                p_hist["2026-12-24"] = [4.02] * 15
+                return "2026-12-24", ["2026-12-22", "2026-12-23"], hist, p_hist
+
+            base_mono = time.monotonic()
+            with mock.patch.object(ef, "_fetch_em_etf_snapshots", side_effect=fake_em_ulist), \
+                 mock.patch.object(ef, "_fetch_em_etf_trends", side_effect=fake_em_trends), \
+                 mock.patch.object(ef, "_ensure_daily_async", return_value=None), \
+                 mock.patch.object(ef.time, "monotonic", return_value=base_mono):
+                first = ef.get_etf_flow(pool="huijin23")
+
+            base_file = Path(tmpdir) / "display" / "etf_intraday_base_eastmoney.json"
+            self.assertTrue(base_file.exists(), "锚点基线落盘必须含合法 ts 并成功写入磁盘")
+            saved = json.loads(base_file.read_text(encoding="utf-8"))
+            self.assertIn("ts", saved)
+            self.assertIn("sh510300", saved["baselines"])
+
+            phase["step"] = 1
+            with mock.patch.object(ef, "_fetch_em_etf_snapshots", side_effect=fake_em_ulist), \
+                 mock.patch.object(ef, "_fetch_em_etf_trends", side_effect=fake_em_trends), \
+                 mock.patch.object(ef, "_ensure_daily_async", return_value=None), \
+                 mock.patch.object(ef.time, "monotonic", return_value=base_mono + 70.0):
+                nxt = ef.get_etf_flow(pool="huijin23")
+
+            self.assertEqual(first["source"], "eastmoney")
+            self.assertEqual(nxt["source"], "eastmoney")
+            self.assertEqual(trends_calls["n"], sum(1 for s in ef.ETF_SPECS if s["anchor"]))
+
+    def test_stale_multi_minute_gap_does_not_fabricate_fake_surge(self):
+        # 回归测试：当锚点分时停留在 09:39（len=10），而快照已推进到 10:01（slot=31）且 push2his 断连时，
+        # 不得补 21 个零槽并把多分钟累计差额硬塞进末根制造 dpct=0.0 的假护盘脉冲
+        with tempfile.TemporaryDirectory() as tmpdir, \
+             mock.patch.object(engine_data, "CACHE_DIR", tmpdir):
+            st = ef._ensure_intraday_state("eastmoney")
+            st["disk_loaded"] = True
+            st["baseline_day"] = "2026-12-28"
+            st["baselines"]["sh510300"] = [0.2] * len(ef.SLOTS)
+            st["today_amts"]["sh510300"] = [0.2] * 10
+            st["today_prices"]["sh510300"] = [4.0] * 10
+            st["today_complete"]["sh510300"] = True
+
+            def fake_em_ulist():
+                out = {}
+                for s in ef.ETF_SPECS:
+                    out[s["code"]] = {
+                        "price": 4.0,
+                        "pc": 4.0,
+                        "pct": 0.0,
+                        "snap_amt": 20.0 if s["code"] == "sh510300" else 5.0,
+                        "net_inflow": 0.0,
+                        "net_inflow_pct": 0.0,
+                        "outer_ratio": 50.0,
+                    }
+                return "2026-12-28", "2026-12-28 10:01:05", out
+
+            with mock.patch.object(ef, "_fetch_em_etf_snapshots", side_effect=fake_em_ulist), \
+                 mock.patch.object(ef, "_fetch_em_etf_trends", side_effect=RuntimeError("curl: (56)")), \
+                 mock.patch.object(ef, "_ensure_daily_async", return_value=None):
+                payload = ef.get_etf_flow(pool="huijin23")
+
+        self.assertEqual(payload["surges"], [], "多分钟未回补缺口不得制造假护盘脉冲")
 
 
 class EtfFlowApiTests(unittest.TestCase):
