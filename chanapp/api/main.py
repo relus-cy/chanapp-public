@@ -130,7 +130,7 @@ async def collector_lifespan():
         started = engine_data.start_collector(lambda: [w["code"] for w in _read_watchlist_raw()])
     except Exception:
         log.error("采集器启动失败", exc_info=True)
-    if started:
+    if started and not engine_data.is_demo():
         def _is_cn_open() -> bool:
             return engine_session.is_session_open(
                 datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None), "cn"

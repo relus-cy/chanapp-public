@@ -790,7 +790,7 @@ def _em_has_seeded_data(st: dict, ref_date: str | None) -> bool:
     return False
 
 
-def _seed_em_missing_from_tencent(st: dict) -> int:
+def _seed_em_missing_from_tencent(st: dict, *, stop_event: threading.Event | None = None) -> int:
     """东财 push2his 限流期间，用腾讯 5 日分时为缺失基线/缺口的指数（7 只）提供冷启动过渡种子；
     绝不覆盖已有的东财原生历史日，后续盘中仍由东财 ulist 自采推进并在次日自动滚存替换。"""
     if _backup_backoff.blocked():
@@ -798,6 +798,8 @@ def _seed_em_missing_from_tencent(st: dict) -> int:
     ref_date = st.get("baseline_day") or st.get("snap_date")
     seeded_count = 0
     for key, _, tc_code, _, _ in INDEX_SPECS:
+        if stop_event is not None and stop_event.is_set():
+            break
         if not tc_code:
             continue
         has_base = key in st["baselines"]
@@ -1143,7 +1145,7 @@ def _sampler_step() -> None:
         if not _his_backoff.blocked():
             filled += _backfill_em_indices(st, max_indices=1, include_topup=True)
         if _em_keys_needing_backfill(st, include_topup=False):
-            filled += _seed_em_missing_from_tencent(st)
+            filled += _seed_em_missing_from_tencent(st, stop_event=_sampler_stop)
         if filled > 0 and _em_primary_ready(st):
             # 东财基线一旦就绪，立即清除退避与旧备源缓存，让下次前台轮询立刻切回东财主源
             _primary_backoff.reset()
@@ -1165,6 +1167,8 @@ def start_sampler(is_cn_open_fn: Callable[[], bool]) -> bool:
         _sampler_stop.clear()
 
         def _loop() -> None:
+            if _sampler_stop.wait(1.0):
+                return
             while not _sampler_stop.is_set():
                 try:
                     if is_cn_open_fn():

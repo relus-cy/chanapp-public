@@ -1458,13 +1458,15 @@ def _scale_seeded_etf_today(ta: list[float], snap_amt: float | None) -> list[flo
     return list(ta)
 
 
-def _seed_em_anchors_from_tencent(st: dict) -> int:
+def _seed_em_anchors_from_tencent(st: dict, *, stop_event: threading.Event | None = None) -> int:
     """东财 push2his 限流期间，用腾讯 5 日分时为缺失基线/缺口的 9 只锚点 ETF 提供过渡种子；
     绝不覆盖已有历史日，后续盘中仍由东财 ulist 自采推进并在次日自动滚存替换。"""
     if _backup_backoff.blocked():
         return 0
     seeded = 0
     for spec in ETF_SPECS:
+        if stop_event is not None and stop_event.is_set():
+            break
         if not spec["anchor"]:
             continue
         code = spec["code"]
@@ -1688,7 +1690,7 @@ def _sampler_step() -> None:
         if not _his_backoff.blocked():
             _backfill_em_anchors(st, max_anchors=1, include_topup=True)
         if _em_anchors_needing_backfill(st, include_topup=False):
-            _seed_em_anchors_from_tencent(st)
+            _seed_em_anchors_from_tencent(st, stop_event=_sampler_stop)
 
 
 def _sampler_running() -> bool:
@@ -1705,6 +1707,8 @@ def start_sampler(is_cn_open_fn: Callable[[], bool]) -> bool:
         _sampler_stop.clear()
 
         def _loop() -> None:
+            if _sampler_stop.wait(1.0):
+                return
             while not _sampler_stop.is_set():
                 try:
                     if is_cn_open_fn():

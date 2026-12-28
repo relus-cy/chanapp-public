@@ -1136,6 +1136,8 @@ def start_sampler(is_cn_open_fn: Callable[[], bool]) -> bool:
         _sampler_stop.clear()
 
         def _loop() -> None:
+            if _sampler_stop.wait(1.0):
+                return
             last_sina = 0.0
             last_em = 0.0
             while not _sampler_stop.is_set():
