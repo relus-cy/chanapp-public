@@ -61,6 +61,40 @@ class BackoffPolicy:
             self._cool_until = 0.0
 
 
+class ExpBackoffPolicy:
+    """指数/阶梯退避状态机：第 k 次连败冷却 schedule[min(k-1, len-1)] 秒，成功后清零。"""
+
+    def __init__(self, schedule: tuple[float, ...]):
+        if not schedule:
+            raise ValueError("schedule must not be empty")
+        self.schedule = tuple(float(s) for s in schedule)
+        self._failures = 0
+        self._cool_until = 0.0
+        self._guard = threading.Lock()
+
+    def blocked(self) -> bool:
+        return time.monotonic() < self._cool_until
+
+    def failure_count(self) -> int:
+        return self._failures
+
+    def record_success(self) -> None:
+        with self._guard:
+            self._failures = 0
+            self._cool_until = 0.0
+
+    def record_failure(self) -> None:
+        with self._guard:
+            self._failures += 1
+            idx = min(self._failures - 1, len(self.schedule) - 1)
+            self._cool_until = time.monotonic() + self.schedule[idx]
+
+    def reset(self) -> None:
+        with self._guard:
+            self._failures = 0
+            self._cool_until = 0.0
+
+
 @dataclass
 class ServeResult:
     payload: dict

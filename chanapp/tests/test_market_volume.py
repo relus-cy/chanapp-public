@@ -288,7 +288,7 @@ class MarketVolumeEngineTests(unittest.TestCase):
         self.assertAlmostEqual(sh["tf"][-1], -10.0, places=2)
 
     def test_incremental_backfill_persists_partial_progress_and_recovers_primary(self):
-        # 模拟上游分时接口限流：第 1 次仅上证成功、深证断连 -> 保守同源回落腾讯，但上证已落盘保留；
+        # 模拟上游分时接口限流且腾讯分时同样不可用时：第 1 次仅上证成功、深证断连 -> 上证已落盘保留；
         # 模拟进程重启后第 2 次不再重拉上证，补齐深证后立即切回东财主源
         trends_calls: list[str] = []
         allow_sz = {"ok": False}
@@ -304,17 +304,11 @@ class MarketVolumeEngineTests(unittest.TestCase):
                 return _em_trends_payload(secid, int(params["ndays"]))
             raise RuntimeError("curl: (56) Connection closed abruptly")
 
-        def fake_tc_get(url, *, encoding="utf-8"):
-            if "qt.gtimg.cn" in url:
-                return _tc_qt_text()
-            return _tc_fdays_text(url.split("code=")[1])
-
         with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get), \
-             mock.patch.object(mv, "_tc_get_text", side_effect=fake_tc_get):
-            first = mv.get_market_volume()
+             mock.patch.object(mv, "_tc_get_text", side_effect=RuntimeError("tc unavailable")):
+            with self.assertRaises(RuntimeError):
+                mv.get_market_volume()
 
-        self.assertEqual(first["source"], "tencent", "上证+深证未齐前应保守同源回落腾讯备源")
-        self.assertTrue(first["degraded"])
         cache_path = Path(self._tmpdir.name) / "display" / "market_volume_eastmoney.json"
         self.assertTrue(cache_path.exists(), "单只成功的上证基线应立即落盘保存")
 
@@ -323,7 +317,7 @@ class MarketVolumeEngineTests(unittest.TestCase):
         trends_calls.clear()
         allow_sz["ok"] = True
         with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get), \
-             mock.patch.object(mv, "_tc_get_text", side_effect=fake_tc_get):
+             mock.patch.object(mv, "_tc_get_text", side_effect=RuntimeError("tc unavailable")):
             mv._sampler_step()
             recovered = mv.get_market_volume()
 
@@ -333,6 +327,39 @@ class MarketVolumeEngineTests(unittest.TestCase):
         self.assertFalse(recovered["degraded"])
         self.assertTrue(recovered["indices"]["sh000001"]["available"])
         self.assertTrue(recovered["indices"]["sz399001"]["available"])
+
+    def test_transitional_tencent_seed_unlocks_eastmoney_flow_and_csi2000_snapshot(self):
+        # 模拟东财 ulist 全通但 push2his 全部被限流：用腾讯 5 日分时为 7 只指数提供过渡基线，
+        # 立即以东财主源输出两市主力净流入与外盘比，并为中证2000 透出 snapshot_only 实时快照
+        def fake_em_get(url, params):
+            if "ulist" in url:
+                return _em_snap_payload(ts=1796866740)
+            raise RuntimeError("curl: (56) Connection closed abruptly")
+
+        def fake_tc_get(url, *, encoding="utf-8"):
+            if "qt.gtimg.cn" in url:
+                return _tc_qt_text()
+            return _tc_fdays_text(url.split("code=")[1])
+
+        with mock.patch.object(mv, "_em_get_json", side_effect=fake_em_get), \
+             mock.patch.object(mv, "_tc_get_text", side_effect=fake_tc_get):
+            res = mv.get_market_volume()
+
+        self.assertEqual(res["source"], "eastmoney")
+        self.assertEqual(res["source_label"], "东财主源（基线过渡）")
+        self.assertTrue(res["baseline_seeded"])
+        self.assertFalse(res["degraded"])
+        sh = res["indices"]["sh000001"]
+        self.assertTrue(sh["available"])
+        self.assertAlmostEqual(sh["net_inflow"], -12.5, places=2)
+        self.assertAlmostEqual(sh["outer_ratio"], 55.0, places=1)
+        self.assertAlmostEqual(sum(sh["ta"]), sh["snap_amt"], places=1)
+        csi = res["indices"]["csi932000"]
+        self.assertFalse(csi["available"])
+        self.assertTrue(csi["snapshot_only"])
+        self.assertAlmostEqual(csi["snap_amt"], 100.0, places=2)
+        self.assertAlmostEqual(csi["net_inflow"], 3.2, places=2)
+        self.assertAlmostEqual(csi["outer_ratio"], 56.0, places=1)
 
     def test_day_rollover_promotes_complete_day_to_history_without_push2his(self):
         # 磁盘中预置昨日（2026-12-25）完整 241 槽自采序列；次日 09:30 开盘时即使 push2his 全挂，

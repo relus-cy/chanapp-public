@@ -224,12 +224,21 @@
     var map = withComposite(data);
     var o = map[key];
     if (!o || !o.available || !o.ta || !o.ta.length) {
+      var snapOnly = !!(o && o.snapshot_only && typeof o.snap_amt === 'number' && isFinite(o.snap_amt));
       return {
         key: key,
         name: (o && o.name) || key,
         secid: (o && o.secid) || '',
         can_kline: !!(o && o.can_kline),
         available: false,
+        snapshotOnly: snapOnly,
+        price: snapOnly && typeof o.price === 'number' && isFinite(o.price) ? o.price : null,
+        pct: snapOnly && typeof o.pct === 'number' && isFinite(o.pct) ? o.pct : null,
+        cur: snapOnly ? o.snap_amt : null,
+        netFlow: snapOnly && typeof o.net_inflow === 'number' && isFinite(o.net_inflow) ? o.net_inflow : null,
+        netPct: snapOnly && typeof o.net_inflow_pct === 'number' && isFinite(o.net_inflow_pct) ? o.net_inflow_pct : null,
+        superFlow: snapOnly && typeof o.super_inflow === 'number' && isFinite(o.super_inflow) ? o.super_inflow : null,
+        outerRatio: snapOnly && typeof o.outer_ratio === 'number' && isFinite(o.outer_ratio) ? o.outer_ratio : null,
       };
     }
     var m = Math.max(0, Math.min(mIdx != null ? mIdx : (data.minute_idx || (o.ta.length - 1)), o.ta.length - 1));
@@ -922,6 +931,41 @@
         ? '<span class="mv-drag-grip fixed" aria-hidden="true"></span>'
         : '<span class="mv-drag-grip" title="拖动调整顺序" aria-hidden="true">⋮⋮</span>';
       if (!x.available) {
+        if (x.snapshotOnly) {
+          var spCls = x.pct > 0 ? 'up' : (x.pct < 0 ? 'down' : '');
+          var sFlowHtml = '<span class="faint">--</span>';
+          if (x.netFlow != null) {
+            var sfCls = x.netFlow > 0 ? 'up' : (x.netFlow < 0 ? 'down' : 'dim');
+            sFlowHtml =
+              '<div class="mv-delta-cell">' +
+              '<span class="mv-delta-pct ' + sfCls + '">' + esc(fmtSign(x.netFlow, '亿', 1)) + '</span>' +
+              (x.netPct != null ? '<span class="mv-delta-abs">' + esc(fmtSign(x.netPct, '%', 2)) + '</span>' : '') +
+              '</div>';
+          }
+          var sOuterHtml = '<span class="faint">--</span>';
+          if (x.outerRatio != null) {
+            var soCls = x.outerRatio >= 51.5 ? 'up' : (x.outerRatio <= 48.5 ? 'down' : 'dim');
+            sOuterHtml =
+              '<div class="mv-delta-cell">' +
+              '<span class="mv-delta-pct ' + soCls + '">' + x.outerRatio.toFixed(1) + '%</span>' +
+              '<div class="mv-outer-track"><div class="mv-outer-fill" style="width:' + Math.max(0, Math.min(100, x.outerRatio)).toFixed(0) + '%;"></div></div>' +
+              '</div>';
+          }
+          var sShare = two.cur > 0 && x.cur != null ? (x.cur / two.cur * 100).toFixed(1) + '%' : '--';
+          return '<tr class="degraded' + sel + '" data-key="' + esc(k) + '"' + dragAttr + '>' +
+            '<td><div class="mv-idx-row">' + grip + '<div class="mv-idx-cell">' +
+            '<span class="mv-idx-name">' + esc(x.name) + (x.pct != null ? ' <span class="mono ' + spCls + '" style="font-size:12px;">' + esc(fmtSign(x.pct, '%', 2)) + '</span>' : '') + '</span>' +
+            '<span class="mv-idx-meta">' + esc(x.secid) + (x.price != null ? ' · ' + x.price.toFixed(2) : '') + '</span>' +
+            '</div></div></td>' +
+            '<td class="mono" style="font-weight:600;">' + esc(fmtYi(x.cur)) + '</td>' +
+            '<td class="faint">--</td>' +
+            '<td>' + sFlowHtml + '</td>' +
+            '<td>' + sOuterHtml + '</td>' +
+            '<td><span class="mono">' + esc(sShare) + '</span></td>' +
+            '<td class="faint">基线待滚存</td>' +
+            '<td></td>' +
+            '</tr>';
+        }
         return '<tr class="degraded' + sel + '" data-key="' + esc(k) + '"' + dragAttr + '>' +
           '<td><div class="mv-idx-row">' + grip + '<div class="mv-idx-cell"><span class="mv-idx-name">' + esc(x.name) + '</span><span class="mv-idx-meta">' + esc(x.secid) + '</span></div></div></td>' +
           '<td colspan="7" style="text-align:center;" class="faint">备源暂缺</td></tr>';

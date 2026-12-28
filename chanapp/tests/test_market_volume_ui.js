@@ -95,10 +95,22 @@ assert.equal(unread2[0].label, '放量杀跌');
 // 次日开盘：trade_date 切换时已读状态自动清空
 assert.equal(mv.unreadEvents(ev1, readState, '2026-12-11').length, ev1.length, '新交易日自动重置已读水位');
 
-// 3. 腾讯备源下中证2000优雅降级
+// 3. 腾讯备源下中证2000优雅降级；东财冷启动仅含快照时透出 snapshotOnly 实时指标
 const dTc = makeSampleData({ source: 'tencent' });
 assert.equal(mv.computeMetrics(dTc, 'csi932000', 'yday').available, false);
+assert.equal(mv.computeMetrics(dTc, 'csi932000', 'yday').snapshotOnly, false);
 assert.equal(mv.computeMetrics(dTc, 'two', 'yday').available, true);
+const dSnapOnly = makeSampleData({ source: 'eastmoney' });
+dSnapOnly.indices.csi932000 = {
+  name: '中证2000', secid: '2.932000', available: false, snapshot_only: true, can_kline: false,
+  price: 2450.5, pct: 0.82, snap_amt: 1234.5, net_inflow: -2.9, net_inflow_pct: -0.23, outer_ratio: 52.1,
+};
+const csiSnap = mv.computeMetrics(dSnapOnly, 'csi932000', 'yday');
+assert.equal(csiSnap.available, false);
+assert.equal(csiSnap.snapshotOnly, true);
+assert.equal(csiSnap.cur, 1234.5);
+assert.equal(csiSnap.netFlow, -2.9);
+assert.equal(csiSnap.outerRatio, 52.1);
 
 // 4. 合并图图例（含主力净流入开关）、基准命名、排序与异动合流
 const lgNoFlow = mv.chartLegendItems('combo', 'yday', false);

@@ -44,8 +44,7 @@ HIST_START_DATE = "2021-08-12"
 SNAPSHOT_TTL_S = 15.0
 TRENDS_TTL_S = 60.0
 PUSH2HIS_THROTTLE_S = 0.6
-HIS_BACKOFF_AFTER_FAILURES = 1
-HIS_BACKOFF_SECONDS = 45.0
+HIS_BACKOFF_SCHEDULE: tuple[float, ...] = (60.0, 300.0, 900.0, 1800.0)
 MAX_HIST_DAYS = 5
 TARGET_HIST_DAYS = 4
 MIN_ROLLOVER_SLOTS = 235
@@ -174,7 +173,7 @@ _sampler_stop = threading.Event()
 _sampler_thread: threading.Thread | None = None
 
 _primary_backoff = swr.BackoffPolicy(2, 30.0)
-_his_backoff = swr.BackoffPolicy(HIS_BACKOFF_AFTER_FAILURES, HIS_BACKOFF_SECONDS)
+_his_backoff = swr.ExpBackoffPolicy(HIS_BACKOFF_SCHEDULE)
 _backup_backoff = swr.BackoffPolicy(2, 30.0)
 
 _intraday_state: dict[str, dict] = {}
@@ -1443,6 +1442,74 @@ def _backfill_em_anchors(
     return succeeded
 
 
+def _scale_seeded_etf_today(ta: list[float], snap_amt: float | None) -> list[float]:
+    if not ta or snap_amt is None or snap_amt <= 0:
+        return list(ta)
+    tc_sum = sum(ta)
+    if tc_sum <= 0:
+        return list(ta)
+    ratio = snap_amt / tc_sum
+    if abs(ratio - 1.0) <= 0.05:
+        scaled = [round(max(0.0, v * ratio), 3) for v in ta]
+        diff = round(snap_amt - sum(scaled), 3)
+        if scaled and scaled[-1] + diff >= 0:
+            scaled[-1] = round(scaled[-1] + diff, 3)
+        return scaled
+    return list(ta)
+
+
+def _seed_em_anchors_from_tencent(st: dict) -> int:
+    """东财 push2his 限流期间，用腾讯 5 日分时为缺失基线/缺口的 9 只锚点 ETF 提供过渡种子；
+    绝不覆盖已有历史日，后续盘中仍由东财 ulist 自采推进并在次日自动滚存替换。"""
+    if _backup_backoff.blocked():
+        return 0
+    seeded = 0
+    for spec in ETF_SPECS:
+        if not spec["anchor"]:
+            continue
+        code = spec["code"]
+        has_base = code in st["baselines"]
+        has_today = bool(st["today_amts"].get(code)) and bool(st["today_complete"].get(code))
+        if has_base and has_today:
+            continue
+        try:
+            day, hdays, amap, pmap = _fetch_tc_etf_fdays(code)
+        except Exception as exc:
+            log.debug("锚点 ETF 过渡基线借用腾讯分时失败 code=%s: %s", code, exc)
+            continue
+        if not day:
+            continue
+        if st.get("baseline_day") is None:
+            st["baseline_day"] = day
+        elif day > st["baseline_day"]:
+            _roll_em_intraday_day_if_needed(st, day)
+
+        updated = False
+        for d in hdays:
+            arr = amap.get(d)
+            if arr and len(arr) == len(SLOTS) and code not in st["history_days"].get(d, {}):
+                st["history_days"].setdefault(d, {})[code] = arr
+                updated = True
+        if not has_today and day == st["baseline_day"] and amap.get(day):
+            ta = list(amap[day])
+            snap = st["snaps"].get(code)
+            if snap and st.get("snap_date") == day:
+                ta = _scale_seeded_etf_today(ta, snap.get("snap_amt"))
+            st["today_amts"][code] = ta
+            st["today_prices"][code] = list(pmap[day])
+            st["today_complete"][code] = True
+            updated = True
+        if updated:
+            _prune_intraday_history(st["history_days"])
+            if hdays:
+                _rebuild_em_anchor_baselines(st, st["baseline_day"])
+                if code not in st["baselines"]:
+                    st["baselines"][code] = _build_median_baseline(amap, hdays)
+            _save_em_intraday_disk(st, force=True)
+            seeded += 1
+    return seeded
+
+
 def _refresh_intraday(source: str, now_mono: float, force: bool = False) -> dict:
     st = _ensure_intraday_state(source)
     if source == "eastmoney":
@@ -1467,6 +1534,8 @@ def _refresh_intraday(source: str, now_mono: float, force: bool = False) -> dict
                 _backfill_em_anchors(st, max_anchors=None, include_topup=False)
             elif not st["baselines"]:
                 _backfill_em_anchors(st, max_anchors=1, include_topup=False)
+            if _em_anchors_needing_backfill(st, include_topup=False):
+                _seed_em_anchors_from_tencent(st)
         st["today_ts"] = now_mono
     else:
         snap_date = st["snap_date"]
@@ -1618,6 +1687,8 @@ def _sampler_step() -> None:
                 log.debug("宽基 ETF 后台快照采样失败: %s", exc)
         if not _his_backoff.blocked():
             _backfill_em_anchors(st, max_anchors=1, include_topup=True)
+        if _em_anchors_needing_backfill(st, include_topup=False):
+            _seed_em_anchors_from_tencent(st)
 
 
 def _sampler_running() -> bool:

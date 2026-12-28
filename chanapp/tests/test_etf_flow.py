@@ -265,10 +265,48 @@ class EtfFlowCoreTests(unittest.TestCase):
 
             with mock.patch.object(ef, "_fetch_em_etf_snapshots", side_effect=fake_em_ulist), \
                  mock.patch.object(ef, "_fetch_em_etf_trends", side_effect=RuntimeError("curl: (56)")), \
+                 mock.patch.object(ef, "_fetch_tc_etf_fdays", side_effect=RuntimeError("tc down")), \
                  mock.patch.object(ef, "_ensure_daily_async", return_value=None):
                 payload = ef.get_etf_flow(pool="huijin23")
 
         self.assertEqual(payload["surges"], [], "多分钟未回补缺口不得制造假护盘脉冲")
+
+    def test_transitional_tencent_seed_restores_anchor_rvol_when_push2his_blocked(self):
+        with tempfile.TemporaryDirectory() as tmpdir, \
+             mock.patch.object(engine_data, "CACHE_DIR", tmpdir):
+            def fake_em_ulist():
+                out = {}
+                for s in ef.ETF_SPECS:
+                    out[s["code"]] = {
+                        "price": 4.02,
+                        "pc": 4.00,
+                        "pct": 0.5,
+                        "snap_amt": 15.0 if s["code"] == "sh510300" else 5.0,
+                        "net_inflow": 2.0,
+                        "net_inflow_pct": 10.0,
+                        "outer_ratio": 58.0,
+                    }
+                return "2026-12-28", "2026-12-28 09:44:10", out
+
+            def fake_tc_fdays(code: str):
+                n_slots = len(ef.SLOTS)
+                hist = {"2026-12-25": [0.5] * n_slots, "2026-12-28": [1.0] * 15}
+                p_hist = {"2026-12-25": [4.0] * n_slots, "2026-12-28": [4.02] * 15}
+                return "2026-12-28", ["2026-12-25"], hist, p_hist
+
+            with mock.patch.object(ef, "_fetch_em_etf_snapshots", side_effect=fake_em_ulist), \
+                 mock.patch.object(ef, "_fetch_em_etf_trends", side_effect=RuntimeError("curl: (56)")), \
+                 mock.patch.object(ef, "_fetch_tc_etf_fdays", side_effect=fake_tc_fdays), \
+                 mock.patch.object(ef, "_ensure_daily_async", return_value=None):
+                payload = ef.get_etf_flow(pool="huijin23")
+
+            base_file = Path(tmpdir) / "display" / "etf_intraday_base_eastmoney.json"
+            self.assertTrue(base_file.exists())
+
+        self.assertEqual(payload["source"], "eastmoney")
+        self.assertIsNotNone(payload["live_summary"]["max_rvol"])
+        self.assertIsNotNone(payload["live_summary"]["same_slot_ratio"])
+        self.assertGreater(payload["live_summary"]["max_rvol"], 1.5)
 
 
 class EtfFlowApiTests(unittest.TestCase):
