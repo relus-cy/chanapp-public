@@ -69,6 +69,7 @@ assert.equal(twoYday.netFlow, -18.9, '两市主力净流入应为沪+深相加')
 assert.equal(twoYday.superFlow, 34.4, '两市超大单净额应为沪+深相加');
 assert.equal(twoYday.outerRatio, null, '两市合计行不跨市合算手数外盘比');
 assert.equal(Math.round(twoYday.w3), 210, '两市近3分成交额应为最近3分钟沪+深累加');
+assert.equal(Math.round(twoYday.histW3), 198, '两市近4日同3分基准应为 ma 最近3分钟累加');
 assert.equal(mv.computeMetrics(d1, 'sh000688', 'yday').outerRatio, 56.4);
 assert.equal(mv.fmtW3(285.44), '285.4亿');
 assert.equal(mv.fmtW3(1234.6), '1,235亿');
@@ -143,14 +144,32 @@ assert.deepEqual(kpiMedNeg, {
   subText: '两市 11,250亿 · 5日同刻 12,377亿',
 });
 
-// 第 2 张 KPI 卡副行：含昨全天对比、两市近3分成交额与 RVOL
+// 卡 1 全天预测行 + 卡 2 近 3 分钟量能主卡
 assert.equal(
-  mv.formatKpiPredSub({ available: true, pred: 19650, yFull: 18500, w3: 285.4, rvol: 1.124 }),
-  '昨全天 1.85万亿 (+6.2%) · 3分 285亿 · RVOL 1.12×'
+  mv.formatKpiPredLine({ available: true, pred: 19650, yFull: 18500 }),
+  '预测全天 1.97万亿 (+6.2%)'
 );
 assert.equal(
-  mv.formatKpiPredSub({ available: true, pred: 16000, yFull: 18000, w3: 1042.6, rvol: 0.95 }),
-  '昨全天 1.80万亿 (−11.1%) · 3分 1,043亿 · RVOL 0.95×'
+  mv.formatKpiPredLine({ available: true, pred: 11300, yFull: 11360 }),
+  '预测全天 1.13万亿 (−0.5%)'
+);
+assert.deepEqual(
+  mv.formatKpiRhythm({ available: true, w3: 129.4, histW3: 89.6, rvol: 1.444, accel: 1.253 }, 4),
+  {
+    mainText: '129',
+    pillText: 'RVOL 1.44×',
+    pillCls: 'mv-kpi-pill pos',
+    subText: '近4日同3分 89.6亿 · 环比前5分 1.25×',
+  }
+);
+assert.deepEqual(
+  mv.formatKpiRhythm({ available: true, w3: 82.3, histW3: 110.2, rvol: 0.747, accel: 0.88 }, 3),
+  {
+    mainText: '82.3',
+    pillText: 'RVOL 0.75×',
+    pillCls: 'mv-kpi-pill neg',
+    subText: '近3日同3分 110亿 · 环比前5分 0.88×',
+  }
 );
 
 // 指数异动与 ETF 护盘脉冲合流排序及筛选
@@ -213,7 +232,8 @@ assert.deepEqual(mv.normalizeAlertKeys(['two', 'etf']), ['two', 'etf'], '支持�
 // 5. HTML 结构、去重合并、宽屏固定高度内滚与文案洁净度契约
 for (const id of [
   'sbNav', 'navStock', 'navMarket', 'navSurgeCount', 'mvHeader', 'marketView',
-  'mvKpiBaseLabel', 'mvKpiTotal', 'mvKpiDeltaPct', 'mvKpiSplit',
+  'mvKpiBaseLabel', 'mvKpiTotal', 'mvKpiDeltaPct', 'mvKpiSplit', 'mvKpiPred',
+  'mvKpiW3', 'mvKpiRvolPill', 'mvKpiRhythmSub',
   'mvChartPanel', 'mvOverlayFlowChk', 'mvChartLegend', 'mvResetTwoBtn',
   'mvTablePanel', 'mvResetOrderBtn', 'mvFeedPanel', 'mvAlertTargets', 'mvMarkReadBtn',
   'mvEtfPanel', 'mvEtfPoolSeg', 'mvEtfMetricSeg', 'mvEtfRangeSeg', 'mvEtfCanvas', 'mvEtfGroupTbody',

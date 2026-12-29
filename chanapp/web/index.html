@@ -1212,15 +1212,16 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
   .mv-kpi-grid {
     display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
     background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-l);
-    box-shadow: var(--shadow-raise); overflow: hidden;
+    box-shadow: var(--shadow-raise); overflow: visible;
   }
   .mv-kpi-card { padding: 12px 16px; display: flex; flex-direction: column; gap: 5px; min-width: 0; border-right: 1px solid var(--line); }
   .mv-kpi-card:last-child { border-right: 0; }
   .mv-kpi-card.is-surge { background: linear-gradient(180deg, var(--gold-soft), transparent 85%); }
-  .mv-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--dim); }
+  .mv-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; font-size: 12px; color: var(--dim); }
   .mv-kpi-main { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-family: var(--mono); font-size: 24px; font-weight: 650; line-height: 1.15; letter-spacing: -.02em; color: var(--fg); }
   .mv-kpi-unit { font-size: 13px; font-weight: 500; color: var(--dim); margin-left: 2px; }
-  .mv-kpi-sub { font-size: 12px; color: var(--faint); line-height: 1.4; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .mv-kpi-sub-group { display: flex; flex-direction: column; gap: 2px; }
+  .mv-kpi-sub { font-size: 12px; color: var(--faint); line-height: 1.4; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .mv-kpi-pill { display: inline-flex; align-items: center; font-size: 12px; font-family: var(--mono); font-weight: 600; padding: 2px 7px; border-radius: var(--radius-xs); background: var(--raise); color: var(--fg); }
   .mv-kpi-pill.pos { background: var(--gold-soft); color: var(--gold); border: 1px solid var(--gold-line); }
   .mv-kpi-pill.up { background: var(--up-soft); color: var(--up); border: 1px solid var(--up-line); }
@@ -1235,6 +1236,7 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
     font-size: 12px; line-height: 1.5; color: var(--dim); opacity: 0; visibility: hidden; transform: translateY(-4px);
     transition: opacity .15s, transform .15s; pointer-events: none; text-align: left; font-weight: 400;
   }
+  .mv-kpi-card:first-child .mv-help-pop { left: 0; right: auto; }
 
   .mv-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); gap: 14px; align-items: stretch; }
   .mv-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-raise); overflow: hidden; min-width: 0; display: flex; flex-direction: column; }
@@ -1804,18 +1806,21 @@ document.documentElement.dataset.theme = localStorage.getItem('chanapp-theme') |
         <div class="mv-kpi-card">
           <div class="mv-kpi-head"><span id="mvKpiBaseLabel">昨日成交对标</span><span class="mono faint" id="mvKpiTimeTag">截至 --:--</span></div>
           <div class="mv-kpi-main"><span id="mvKpiTotal">--</span><span class="mv-kpi-unit">亿</span><span class="mv-kpi-pill" id="mvKpiDeltaPct">--</span></div>
-          <div class="mv-kpi-sub mono" id="mvKpiSplit">两市 -- · 昨同刻 --</div>
+          <div class="mv-kpi-sub-group">
+            <div class="mv-kpi-sub mono" id="mvKpiSplit">两市 -- · 昨同刻 --</div>
+            <div class="mv-kpi-sub mono" id="mvKpiPredRow">
+              <span id="mvKpiPred">预测全天 --</span>
+              <span class="mv-help-tip" tabindex="0" aria-label="预测口径说明">?<span class="mv-help-pop" id="mvPredExplain">按近4个历史交易日同分钟累计占比中位数外推全天成交额。</span></span>
+            </div>
+          </div>
         </div>
         <div class="mv-kpi-card" id="mvKpiRhythmCard">
           <div class="mv-kpi-head">
-            <span>预测全天成交额</span>
-            <span style="display:inline-flex;align-items:center;gap:6px;">
-              <span class="mv-tag mv-tag-flat" id="mvKpiRhythmTag">平稳</span>
-              <span class="mv-help-tip" tabindex="0" aria-label="预测口径说明">?<span class="mv-help-pop" id="mvPredExplain">按近4个历史交易日同分钟累计占比中位数外推全天成交额。</span></span>
-            </span>
+            <span>近3分钟量能</span>
+            <span class="mv-tag mv-tag-flat" id="mvKpiRhythmTag">平稳</span>
           </div>
-          <div class="mv-kpi-main"><span id="mvKpiPred">--</span><span class="mv-kpi-unit">万亿</span></div>
-          <div class="mv-kpi-sub mono" id="mvKpiPredSub">--</div>
+          <div class="mv-kpi-main"><span id="mvKpiW3">--</span><span class="mv-kpi-unit">亿</span><span class="mv-kpi-pill" id="mvKpiRvolPill">RVOL --</span></div>
+          <div class="mv-kpi-sub mono" id="mvKpiRhythmSub">--</div>
         </div>
         <div class="mv-kpi-card">
           <div class="mv-kpi-head"><span>两市主力净流入</span><span class="mono faint" id="mvKpiFlowTag">截至 --:--</span></div>

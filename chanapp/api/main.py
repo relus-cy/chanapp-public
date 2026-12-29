@@ -818,9 +818,20 @@ app.include_router(api_analysis.router)
 _WEB_DIR = _PKG_ROOT / "web"
 
 
+class _RevalidatingStaticFiles(StaticFiles):
+    """前端静态资源返回 Cache-Control: no-cache，保留 ETag/304 协商缓存，
+    避免发版后浏览器用新 index.html 配旧版缓存 JS。"""
+
+    async def get_response(self, path: str, scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
+
 @app.get("/")
 def index():
-    return FileResponse(_WEB_DIR / "index.html")
+    return FileResponse(_WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/", StaticFiles(directory=_WEB_DIR), name="web")
+app.mount("/", _RevalidatingStaticFiles(directory=_WEB_DIR), name="web")

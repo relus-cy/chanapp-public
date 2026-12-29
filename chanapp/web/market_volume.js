@@ -150,16 +150,37 @@
     };
   }
 
-  function formatKpiPredSub(two) {
-    if (!two || !two.available) return '--';
-    var predVsYday = two.yFull > 0 ? (two.pred / two.yFull - 1) * 100 : 0;
-    var w3Txt = (two.w3 != null && isFinite(two.w3))
-      ? Math.round(two.w3).toLocaleString('en-US') + '亿'
+  function formatKpiPredLine(two) {
+    if (!two || !two.available || two.pred == null || !isFinite(two.pred)) return '预测全天 --';
+    var predTxt = (two.pred / 10000).toFixed(2) + '万亿';
+    if (two.yFull > 0) {
+      var predVsYday = (two.pred / two.yFull - 1) * 100;
+      return '预测全天 ' + predTxt + ' (' + fmtSign(predVsYday, '%', 1) + ')';
+    }
+    return '预测全天 ' + predTxt;
+  }
+
+  function formatKpiRhythm(two, histN) {
+    var nDays = histN || 4;
+    if (!two || !two.available) {
+      return { mainText: '--', pillText: 'RVOL --', pillCls: 'mv-kpi-pill', subText: '--' };
+    }
+    var mainText = (two.w3 != null && isFinite(two.w3))
+      ? (two.w3 >= 100 ? Math.round(two.w3).toLocaleString('en-US') : two.w3.toFixed(1))
       : '--';
-    var rvolTxt = (two.rvol != null && isFinite(two.rvol))
-      ? two.rvol.toFixed(2) + '×'
+    var hasRvol = two.rvol != null && isFinite(two.rvol);
+    var pillText = hasRvol ? ('RVOL ' + two.rvol.toFixed(2) + '×') : 'RVOL --';
+    var pillCls = 'mv-kpi-pill' + (hasRvol ? (two.rvol >= 1.35 ? ' pos' : (two.rvol < 0.85 ? ' neg' : '')) : '');
+    var baseTxt = (two.histW3 != null && isFinite(two.histW3))
+      ? (two.histW3 >= 100 ? Math.round(two.histW3).toLocaleString('en-US') : two.histW3.toFixed(1)) + '亿'
       : '--';
-    return '昨全天 ' + (two.yFull / 10000).toFixed(2) + '万亿 (' + fmtSign(predVsYday, '%', 1) + ') · 3分 ' + w3Txt + ' · RVOL ' + rvolTxt;
+    var accelTxt = (two.accel != null && isFinite(two.accel)) ? two.accel.toFixed(2) + '×' : '--';
+    return {
+      mainText: mainText,
+      pillText: pillText,
+      pillCls: pillCls,
+      subText: '近' + nDays + '日同3分 ' + baseTxt + ' · 环比前5分 ' + accelTxt,
+    };
   }
 
   function esc(s) {
@@ -257,6 +278,7 @@
         superFlow: snapOnly && typeof o.super_inflow === 'number' && isFinite(o.super_inflow) ? o.super_inflow : null,
         outerRatio: snapOnly && typeof o.outer_ratio === 'number' && isFinite(o.outer_ratio) ? o.outer_ratio : null,
         w3: null,
+        histW3: null,
       };
     }
     var m = Math.max(0, Math.min(mIdx != null ? mIdx : (data.minute_idx || (o.ta.length - 1)), o.ta.length - 1));
@@ -323,6 +345,7 @@
       superFlow: superFlow,
       outerRatio: outerRatio,
       w3: w3,
+      histW3: histW3,
       rvol: rvol,
       accel: accel,
       dpct3: dpct3,
@@ -503,7 +526,8 @@
     markEventsRead: markEventsRead,
     chartLegendItems: chartLegendItems,
     formatKpiBaseCompare: formatKpiBaseCompare,
-    formatKpiPredSub: formatKpiPredSub,
+    formatKpiPredLine: formatKpiPredLine,
+    formatKpiRhythm: formatKpiRhythm,
     fmtYi: fmtYi,
     fmtYi1: fmtYi1,
     fmtW3: fmtW3,
@@ -830,14 +854,20 @@
     pctEl.textContent = kpi1.pctText;
     pctEl.className = kpi1.pillCls;
     el('mvKpiSplit').textContent = kpi1.subText;
+    el('mvKpiPred').textContent = formatKpiPredLine(two);
+    var yFullBit = two.yFull > 0 ? ('昨全天 ' + (two.yFull / 10000).toFixed(2) + ' 万亿；') : '';
+    el('mvPredExplain').textContent = yFullBit + '按近' + histN + '个历史交易日截至 ' + slot + ' 的成交占比中位数 (' + (two.medWeight * 100).toFixed(1) + '%) 折算全天约 ' + (two.pred / 10000).toFixed(2) + ' 万亿；线性外推 ' + (two.predLin / 10000).toFixed(2) + ' 万亿。';
 
     el('mvThBaseLabel').textContent = baseShort;
     el('mvThShareLabel').textContent = '占两市';
 
-    // 卡 2：预测全天 + 实时 3 分钟量能节奏
-    el('mvKpiPred').textContent = (two.pred / 10000).toFixed(2);
-    el('mvKpiPredSub').textContent = formatKpiPredSub(two);
-    el('mvPredExplain').textContent = '按近' + histN + '个历史交易日截至 ' + slot + ' 的成交占比中位数 (' + (two.medWeight * 100).toFixed(1) + '%) 折算全天约 ' + (two.pred / 10000).toFixed(2) + ' 万亿；线性外推 ' + (two.predLin / 10000).toFixed(2) + ' 万亿。';
+    // 卡 2：近 3 分钟量能节奏（3分成交额主读数 + RVOL 胶囊 + 基准/环比副行）
+    var kpi2 = formatKpiRhythm(two, histN);
+    el('mvKpiW3').textContent = kpi2.mainText;
+    var rvolPill = el('mvKpiRvolPill');
+    rvolPill.textContent = kpi2.pillText;
+    rvolPill.className = kpi2.pillCls;
+    el('mvKpiRhythmSub').textContent = kpi2.subText;
 
     var rCard = el('mvKpiRhythmCard');
     var rTag = el('mvKpiRhythmTag');
