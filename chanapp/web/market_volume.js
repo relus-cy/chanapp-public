@@ -29,7 +29,7 @@
     sz399006: '创业板指',
     etf: '汇金ETF',
   };
-  var SORT_COLS = { cur: 1, deltaPct: 1, pred: 1, netFlow: 1, outerRatio: 1, share: 1, rvol: 1 };
+  var SORT_COLS = { cur: 1, deltaPct: 1, pred: 1, netFlow: 1, outerRatio: 1, share: 1, w3: 1, rvol: 1 };
   var READ_STORAGE_KEY = 'chanapp-mv-read';
   var PREFS_STORAGE_KEY = 'chanapp-mv-prefs';
 
@@ -114,6 +114,11 @@
     return v >= 1000 ? Math.round(v).toLocaleString('en-US') : v.toFixed(1);
   }
 
+  function fmtW3(v) {
+    if (v == null || !isFinite(v)) return '--';
+    return fmtYi1(v) + '亿';
+  }
+
   function fmtSign(v, unit, dec) {
     if (v == null || !isFinite(v)) return '--';
     return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(dec || 0) + (unit || '');
@@ -143,6 +148,18 @@
       pillCls: pillCls,
       subText: subText,
     };
+  }
+
+  function formatKpiPredSub(two) {
+    if (!two || !two.available) return '--';
+    var predVsYday = two.yFull > 0 ? (two.pred / two.yFull - 1) * 100 : 0;
+    var w3Txt = (two.w3 != null && isFinite(two.w3))
+      ? Math.round(two.w3).toLocaleString('en-US') + '亿'
+      : '--';
+    var rvolTxt = (two.rvol != null && isFinite(two.rvol))
+      ? two.rvol.toFixed(2) + '×'
+      : '--';
+    return '昨全天 ' + (two.yFull / 10000).toFixed(2) + '万亿 (' + fmtSign(predVsYday, '%', 1) + ') · 3分 ' + w3Txt + ' · RVOL ' + rvolTxt;
   }
 
   function esc(s) {
@@ -239,6 +256,7 @@
         netPct: snapOnly && typeof o.net_inflow_pct === 'number' && isFinite(o.net_inflow_pct) ? o.net_inflow_pct : null,
         superFlow: snapOnly && typeof o.super_inflow === 'number' && isFinite(o.super_inflow) ? o.super_inflow : null,
         outerRatio: snapOnly && typeof o.outer_ratio === 'number' && isFinite(o.outer_ratio) ? o.outer_ratio : null,
+        w3: null,
       };
     }
     var m = Math.max(0, Math.min(mIdx != null ? mIdx : (data.minute_idx || (o.ta.length - 1)), o.ta.length - 1));
@@ -485,8 +503,10 @@
     markEventsRead: markEventsRead,
     chartLegendItems: chartLegendItems,
     formatKpiBaseCompare: formatKpiBaseCompare,
+    formatKpiPredSub: formatKpiPredSub,
     fmtYi: fmtYi,
     fmtYi1: fmtYi1,
+    fmtW3: fmtW3,
     fmtSign: fmtSign,
   };
 
@@ -816,8 +836,7 @@
 
     // 卡 2：预测全天 + 实时 3 分钟量能节奏
     el('mvKpiPred').textContent = (two.pred / 10000).toFixed(2);
-    var predVsYday = two.yFull > 0 ? (two.pred / two.yFull - 1) * 100 : 0;
-    el('mvKpiPredSub').textContent = '昨全天 ' + (two.yFull / 10000).toFixed(2) + '万亿 (' + fmtSign(predVsYday, '%', 1) + ') · 3分 RVOL ' + two.rvol.toFixed(2) + '×';
+    el('mvKpiPredSub').textContent = formatKpiPredSub(two);
     el('mvPredExplain').textContent = '按近' + histN + '个历史交易日截至 ' + slot + ' 的成交占比中位数 (' + (two.medWeight * 100).toFixed(1) + '%) 折算全天约 ' + (two.pred / 10000).toFixed(2) + ' 万亿；线性外推 ' + (two.predLin / 10000).toFixed(2) + ' 万亿。';
 
     var rCard = el('mvKpiRhythmCard');
@@ -962,13 +981,14 @@
             '<td>' + sFlowHtml + '</td>' +
             '<td>' + sOuterHtml + '</td>' +
             '<td><span class="mono">' + esc(sShare) + '</span></td>' +
+            '<td class="faint">--</td>' +
             '<td class="faint">基线待滚存</td>' +
             '<td></td>' +
             '</tr>';
         }
         return '<tr class="degraded' + sel + '" data-key="' + esc(k) + '"' + dragAttr + '>' +
           '<td><div class="mv-idx-row">' + grip + '<div class="mv-idx-cell"><span class="mv-idx-name">' + esc(x.name) + '</span><span class="mv-idx-meta">' + esc(x.secid) + '</span></div></div></td>' +
-          '<td colspan="7" style="text-align:center;" class="faint">备源暂缺</td></tr>';
+          '<td colspan="8" style="text-align:center;" class="faint">备源暂缺</td></tr>';
       }
       var pCls = x.pct > 0 ? 'up' : (x.pct < 0 ? 'down' : '');
       var dCls = x.deltaPct >= 8 ? 'gold' : (x.deltaPct < 0 ? 'dim' : '');
@@ -1029,6 +1049,7 @@
         '<td>' + flowCellHtml + '</td>' +
         '<td>' + outerCellHtml + '</td>' +
         '<td>' + shareHtml + '</td>' +
+        '<td class="mono">' + esc(fmtW3(x.w3)) + '</td>' +
         '<td>' + rBadge + '</td>' +
         '<td>' + kBtn + '</td>' +
         '</tr>';

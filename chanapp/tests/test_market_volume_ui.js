@@ -68,7 +68,11 @@ assert.ok(twoYday.deltaAmt > 0 && twoYday.deltaPct > 15);
 assert.equal(twoYday.netFlow, -18.9, '两市主力净流入应为沪+深相加');
 assert.equal(twoYday.superFlow, 34.4, '两市超大单净额应为沪+深相加');
 assert.equal(twoYday.outerRatio, null, '两市合计行不跨市合算手数外盘比');
+assert.equal(Math.round(twoYday.w3), 210, '两市近3分成交额应为最近3分钟沪+深累加');
 assert.equal(mv.computeMetrics(d1, 'sh000688', 'yday').outerRatio, 56.4);
+assert.equal(mv.fmtW3(285.44), '285.4亿');
+assert.equal(mv.fmtW3(1234.6), '1,235亿');
+assert.equal(mv.fmtW3(null), '--');
 const twoMed = mv.computeMetrics(d1, 'two', 'med4');
 assert.equal(Math.round(twoMed.baseSame), 25 * 66, '切近4日中位应使用 ma 序列');
 
@@ -111,6 +115,7 @@ assert.equal(csiSnap.snapshotOnly, true);
 assert.equal(csiSnap.cur, 1234.5);
 assert.equal(csiSnap.netFlow, -2.9);
 assert.equal(csiSnap.outerRatio, 52.1);
+assert.equal(csiSnap.w3, null, '仅快照降级行不应构造近3分成交额');
 
 // 4. 合并图图例（含主力净流入开关）、基准命名、排序与异动合流
 const lgNoFlow = mv.chartLegendItems('combo', 'yday', false);
@@ -138,6 +143,16 @@ assert.deepEqual(kpiMedNeg, {
   subText: '两市 11,250亿 · 5日同刻 12,377亿',
 });
 
+// 第 2 张 KPI 卡副行：含昨全天对比、两市近3分成交额与 RVOL
+assert.equal(
+  mv.formatKpiPredSub({ available: true, pred: 19650, yFull: 18500, w3: 285.4, rvol: 1.124 }),
+  '昨全天 1.85万亿 (+6.2%) · 3分 285亿 · RVOL 1.12×'
+);
+assert.equal(
+  mv.formatKpiPredSub({ available: true, pred: 16000, yFull: 18000, w3: 1042.6, rvol: 0.95 }),
+  '昨全天 1.80万亿 (−11.1%) · 3分 1,043亿 · RVOL 0.95×'
+);
+
 // 指数异动与 ETF 护盘脉冲合流排序及筛选
 const mergedEv = mv.mergeSurgeEvents(
   [{ id: '1', kind: 'idx', idx: 20, key: 'sh000688', rvol: 2.1 }],
@@ -164,15 +179,15 @@ assert.equal(reordered[0], 'two', '两市合计行必须固定首行');
 assert.equal(reordered[1], 'sz399006', '创业板指应移至上证50位置');
 assert.equal(reordered[2], 'sh000016');
 
-// 点击表头按列排序：支持成交额、RVOL、主力净流入与主动买盘外盘比，不可用或空值沉底
+// 点击表头按列排序：支持成交额、近3分成交额、RVOL、主力净流入与主动买盘外盘比，不可用或空值沉底
 const metricsMap = {
-  two: { key: 'two', available: true, cur: 10000, deltaPct: 5, netFlow: -18.9, outerRatio: null, rvol: 1.2 },
-  sh000016: { key: 'sh000016', available: true, cur: 800, deltaPct: -2, netFlow: -20.5, outerRatio: 46.8, rvol: 0.9 },
-  sh000300: { key: 'sh000300', available: true, cur: 3200, deltaPct: 8, netFlow: -25.6, outerRatio: 49.0, rvol: 1.5 },
-  sh000688: { key: 'sh000688', available: true, cur: 1100, deltaPct: 18, netFlow: -3.0, outerRatio: 50.9, rvol: 2.3 },
-  sh000852: { key: 'sh000852', available: true, cur: 2100, deltaPct: 11, netFlow: 25.1, outerRatio: 55.8, rvol: 1.7 },
-  csi932000: { key: 'csi932000', available: false },
-  sz399006: { key: 'sz399006', available: true, cur: 2600, deltaPct: 14, netFlow: 3.9, outerRatio: 52.1, rvol: 1.9 },
+  two: { key: 'two', available: true, cur: 10000, deltaPct: 5, netFlow: -18.9, outerRatio: null, w3: 320, rvol: 1.2 },
+  sh000016: { key: 'sh000016', available: true, cur: 800, deltaPct: -2, netFlow: -20.5, outerRatio: 46.8, w3: 22.5, rvol: 0.9 },
+  sh000300: { key: 'sh000300', available: true, cur: 3200, deltaPct: 8, netFlow: -25.6, outerRatio: 49.0, w3: 98.4, rvol: 1.5 },
+  sh000688: { key: 'sh000688', available: true, cur: 1100, deltaPct: 18, netFlow: -3.0, outerRatio: 50.9, w3: 82.0, rvol: 2.3 },
+  sh000852: { key: 'sh000852', available: true, cur: 2100, deltaPct: 11, netFlow: 25.1, outerRatio: 55.8, w3: 64.0, rvol: 1.7 },
+  csi932000: { key: 'csi932000', available: false, w3: null },
+  sz399006: { key: 'sz399006', available: true, cur: 2600, deltaPct: 14, netFlow: 3.9, outerRatio: 52.1, w3: 75.8, rvol: 1.9 },
 };
 const byCurDesc = mv.sortRowKeys(mv.ORDER, metricsMap, 'cur', 'desc');
 assert.deepEqual(byCurDesc, ['two', 'sh000300', 'sz399006', 'sh000852', 'sh000688', 'sh000016', 'csi932000'], '按成交额降序且不可用沉底');
@@ -180,6 +195,8 @@ const byFlowDesc = mv.sortRowKeys(mv.ORDER, metricsMap, 'netFlow', 'desc');
 assert.deepEqual(byFlowDesc, ['two', 'sh000852', 'sz399006', 'sh000688', 'sh000016', 'sh000300', 'csi932000'], '按主力净流入降序');
 const byOuterDesc = mv.sortRowKeys(mv.ORDER, metricsMap, 'outerRatio', 'desc');
 assert.deepEqual(byOuterDesc, ['two', 'sh000852', 'sz399006', 'sh000688', 'sh000300', 'sh000016', 'csi932000'], '按主动买盘占比降序');
+const byW3Desc = mv.sortRowKeys(mv.ORDER, metricsMap, 'w3', 'desc');
+assert.deepEqual(byW3Desc, ['two', 'sh000300', 'sh000688', 'sz399006', 'sh000852', 'sh000016', 'csi932000'], '按近3分成交额降序且不可用沉底');
 const byRvolAsc = mv.sortRowKeys(mv.ORDER, metricsMap, 'rvol', 'asc');
 assert.deepEqual(byRvolAsc, ['two', 'sh000016', 'sh000300', 'sh000852', 'sz399006', 'sh000688', 'csi932000'], '按 RVOL 升序且不可用沉底');
 
@@ -210,6 +227,10 @@ for (const banned of ['同源比同源', '点击下方宽基行可切图', '点�
 }
 assert.match(html, /\.mv-etf-tbl-scroll\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/, '宽屏下 ETF 右侧归集表必须锚定左图高度内滚以防展开跳动');
 assert.ok(html.includes('昨日成交对标') && html.includes('5日成交对比'), '基准按钮应采用清晰命名');
+const w3ThPos = html.indexOf('data-sort="w3"');
+const rvolThPos = html.indexOf('data-sort="rvol"');
+assert.ok(w3ThPos > 0 && rvolThPos > w3ThPos, '明细表应在近3分 RVOL 左侧提供可排序的近3分成交额列');
+assert.ok(html.includes('近3分成交额'), '明细表应包含近3分成交额表头');
 assert.match(html, /\.soft-btn\[hidden\]\s*\{\s*display:\s*none;\s*\}/, 'hidden 的 .soft-btn（如回到沪深两市）必须真正隐藏');
 assert.match(html, /color-scheme:\s*dark/, '夜间主题必须声明 color-scheme: dark');
 assert.match(html, /<script src="\/market_volume\.js"><\/script>/, 'index.html 必须引入 market_volume.js');
